@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # jaepan_hanpan
 
 A new Flutter project.
@@ -15,3 +16,7 @@ A few resources to get you started if this is your first Flutter project:
 For help getting started with Flutter development, view the
 [online documentation](https://docs.flutter.dev/), which offers tutorials,
 samples, guidance on mobile development, and a full API reference.
+=======
+# jaepan-hanpan
+재판한판 AI 모의재판서비스
+>>>>>>> 9f52d199d88431038a1c16d7fb4e23dc3e8cab65
