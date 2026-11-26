@@ -169,9 +169,10 @@ class _CodeEntryPageState extends State<CodeEntryPage> {
                       _UpperCaseFormatter(),
                     ],
                     style: const TextStyle(
-                      fontSize: 22,
-                      letterSpacing: 6,
-                      fontWeight: FontWeight.w800,
+                      fontFamily: AppFonts.display,
+                      fontSize: 26,
+                      letterSpacing: 8,
+                      fontWeight: FontWeight.w400,
                     ),
                     textAlign: TextAlign.center,
                     onSubmitted: (_) {

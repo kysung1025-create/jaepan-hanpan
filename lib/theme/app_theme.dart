@@ -30,6 +30,11 @@ abstract final class AppColors {
   static const danger = Color(0xFFC0392B);
 }
 
+/// 글꼴. 제목·버튼·숫자는 둥근 Jua(굵기 하나뿐이라 w400으로만 쓴다), 본문은 시스템 글꼴.
+abstract final class AppFonts {
+  static const display = 'Jua';
+}
+
 /// 색상·간격·둥글기 토큰. `context.tokens`로 꺼내 쓴다.
 @immutable
 class AppTokens extends ThemeExtension<AppTokens> {
@@ -96,7 +101,11 @@ abstract final class AppTheme {
       horizontal: AppTokens.lg,
       vertical: AppTokens.md,
     );
-    const buttonText = TextStyle(fontSize: 16, fontWeight: FontWeight.w700);
+    const buttonText = TextStyle(
+      fontFamily: AppFonts.display,
+      fontSize: 17,
+      fontWeight: FontWeight.w400,
+    );
 
     return ThemeData(
       useMaterial3: true,
@@ -105,18 +114,21 @@ abstract final class AppTheme {
       extensions: const [tokens],
       textTheme: const TextTheme(
         displaySmall: TextStyle(
-          fontSize: 36,
-          fontWeight: FontWeight.w900,
+          fontFamily: AppFonts.display,
+          fontSize: 40,
+          fontWeight: FontWeight.w400,
           color: AppColors.ink,
         ),
         headlineSmall: TextStyle(
-          fontSize: 24,
-          fontWeight: FontWeight.w800,
+          fontFamily: AppFonts.display,
+          fontSize: 26,
+          fontWeight: FontWeight.w400,
           color: AppColors.ink,
         ),
         titleLarge: TextStyle(
-          fontSize: 20,
-          fontWeight: FontWeight.w700,
+          fontFamily: AppFonts.display,
+          fontSize: 21,
+          fontWeight: FontWeight.w400,
           color: AppColors.ink,
         ),
         titleMedium: TextStyle(
@@ -139,8 +151,9 @@ abstract final class AppTheme {
         elevation: 0,
         centerTitle: true,
         titleTextStyle: TextStyle(
-          fontSize: 18,
-          fontWeight: FontWeight.w800,
+          fontFamily: AppFonts.display,
+          fontSize: 20,
+          fontWeight: FontWeight.w400,
           color: AppColors.ink,
         ),
       ),
