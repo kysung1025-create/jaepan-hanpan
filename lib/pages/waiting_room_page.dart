@@ -10,6 +10,7 @@ import '../models/participant.dart';
 import '../models/room_session.dart';
 import '../models/side.dart';
 import '../theme/app_theme.dart';
+import '../widgets/court_art.dart';
 import '../widgets/state_views.dart';
 import 'code_entry_page.dart';
 import 'court_session_page.dart';
@@ -126,6 +127,14 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+                  child: const SizedBox(
+                    height: 110,
+                    child: CourtArt(region: CourtArt.full),
+                  ),
+                ),
+                const SizedBox(height: AppTokens.sm),
                 _TopicBanner(session: s),
                 const SizedBox(height: AppTokens.md),
                 Row(
@@ -382,18 +391,19 @@ class _SeatCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppTokens.sm),
-          CircleAvatar(
-            radius: 26,
-            backgroundColor: p == null
-                ? tokens.ivoryDeep
-                : color.withValues(alpha: 0.15),
-            child: p == null
-                ? Icon(Icons.hourglass_empty_rounded, color: tokens.navySoft)
-                : Text(
-                    p.nickname.characters.first,
-                    style: text.titleLarge?.copyWith(color: color),
-                  ),
-          ),
+          if (p == null)
+            CircleAvatar(
+              radius: 28,
+              backgroundColor: tokens.ivoryDeep,
+              child: Icon(Icons.hourglass_empty_rounded, color: tokens.inkSoft),
+            )
+          else
+            CourtAvatar(
+              region: side == Side.a ? CourtArt.rabbitFace : CourtArt.bearFace,
+              size: 56,
+              borderColor: color,
+              semanticLabel: side == Side.a ? 'A측 토끼' : 'B측 곰',
+            ),
           const SizedBox(height: AppTokens.sm),
           Text(
             p == null ? '빈 자리' : (isMe ? '${p.nickname} (나)' : p.nickname),
@@ -428,7 +438,7 @@ class _ChatBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final tokens = context.tokens;
-    final color = author?.side.color(context) ?? tokens.navySoft;
+    final color = author?.side.color(context) ?? tokens.inkSoft;
     return Align(
       alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(

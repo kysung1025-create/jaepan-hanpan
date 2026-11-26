@@ -1,29 +1,33 @@
 import 'package:flutter/material.dart';
 
 /// 재판한판 공통 색상. 화면에서는 직접 쓰지 말고 [AppTokens]를 통해 접근한다.
+///
+/// 값은 법정 일러스트(`assets/images/courtroom.webp`)에서 뽑았다.
+/// 원목 법대 → wood, 아이보리 벽 → ivory/wall, 금색 저울 → gold,
+/// 토끼의 파란 넥타이 → sideA, 곰의 붉은 넥타이 → sideB.
 abstract final class AppColors {
-  // 배경·분위기 (법정 일러스트)
-  static const wood = Color(0xFF8B5A2B);
-  static const woodDark = Color(0xFF5E3A1A);
-  static const woodLight = Color(0xFFB27C48);
-  static const wall = Color(0xFFEFE9DD);
+  // 배경·분위기 (법정 원목)
+  static const wood = Color(0xFF7A4E33);
+  static const woodDark = Color(0xFF4A2E20);
+  static const woodLight = Color(0xFFB08463);
+  static const wall = Color(0xFFF3E9DA);
 
-  // UI 기본
-  static const ivory = Color(0xFFFBF7EE);
-  static const ivoryDeep = Color(0xFFF2EBDC);
-  static const navy = Color(0xFF1F2A44);
-  static const navySoft = Color(0xFF4A5570);
-  static const line = Color(0xFFE2D9C6);
+  // UI 기본 (아이보리 + 짙은 원목 글자)
+  static const ivory = Color(0xFFFBF6EE);
+  static const ivoryDeep = Color(0xFFEDE0CC);
+  static const ink = Color(0xFF2A1A12);
+  static const inkSoft = Color(0xFF6B4A38);
+  static const line = Color(0xFFE2D2BA);
 
   // 참가자 구분
-  static const sideA = Color(0xFF3D7BF0);
-  static const sideB = Color(0xFFFF7A66);
+  static const sideA = Color(0xFF2F5BC4);
+  static const sideB = Color(0xFFB83D33);
 
   // 보조
-  static const green = Color(0xFF3DBE8B);
-  static const gold = Color(0xFFD4A537);
-  static const goldLight = Color(0xFFF6E7B8);
-  static const danger = Color(0xFFD9534F);
+  static const green = Color(0xFF4E7A2C);
+  static const gold = Color(0xFFC99A4E);
+  static const goldLight = Color(0xFFE8C987);
+  static const danger = Color(0xFFC0392B);
 }
 
 /// 색상·간격·둥글기 토큰. `context.tokens`로 꺼내 쓴다.
@@ -36,8 +40,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
     this.wall = AppColors.wall,
     this.ivory = AppColors.ivory,
     this.ivoryDeep = AppColors.ivoryDeep,
-    this.navy = AppColors.navy,
-    this.navySoft = AppColors.navySoft,
+    this.ink = AppColors.ink,
+    this.inkSoft = AppColors.inkSoft,
     this.line = AppColors.line,
     this.sideA = AppColors.sideA,
     this.sideB = AppColors.sideB,
@@ -48,7 +52,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
   });
 
   final Color wood, woodDark, woodLight, wall;
-  final Color ivory, ivoryDeep, navy, navySoft, line;
+  final Color ivory, ivoryDeep, ink, inkSoft, line;
   final Color sideA, sideB, green, gold, goldLight, danger;
 
   // 간격
@@ -73,15 +77,15 @@ abstract final class AppTheme {
     const tokens = AppTokens();
     final scheme =
         ColorScheme.fromSeed(
-          seedColor: AppColors.navy,
+          seedColor: AppColors.wood,
           brightness: Brightness.light,
         ).copyWith(
-          primary: AppColors.navy,
-          onPrimary: Colors.white,
+          primary: AppColors.woodDark,
+          onPrimary: AppColors.ivory,
           secondary: AppColors.gold,
-          onSecondary: AppColors.navy,
+          onSecondary: AppColors.ink,
           surface: AppColors.ivory,
-          onSurface: AppColors.navy,
+          onSurface: AppColors.ink,
           error: AppColors.danger,
         );
 
@@ -103,41 +107,41 @@ abstract final class AppTheme {
         displaySmall: TextStyle(
           fontSize: 36,
           fontWeight: FontWeight.w900,
-          color: AppColors.navy,
+          color: AppColors.ink,
         ),
         headlineSmall: TextStyle(
           fontSize: 24,
           fontWeight: FontWeight.w800,
-          color: AppColors.navy,
+          color: AppColors.ink,
         ),
         titleLarge: TextStyle(
           fontSize: 20,
           fontWeight: FontWeight.w700,
-          color: AppColors.navy,
+          color: AppColors.ink,
         ),
         titleMedium: TextStyle(
           fontSize: 16,
           fontWeight: FontWeight.w700,
-          color: AppColors.navy,
+          color: AppColors.ink,
         ),
-        bodyLarge: TextStyle(fontSize: 16, color: AppColors.navy, height: 1.5),
-        bodyMedium: TextStyle(fontSize: 14, color: AppColors.navy, height: 1.5),
+        bodyLarge: TextStyle(fontSize: 16, color: AppColors.ink, height: 1.5),
+        bodyMedium: TextStyle(fontSize: 14, color: AppColors.ink, height: 1.5),
         bodySmall: TextStyle(
           fontSize: 12,
-          color: AppColors.navySoft,
+          color: AppColors.inkSoft,
           height: 1.4,
         ),
         labelLarge: buttonText,
       ),
       appBarTheme: const AppBarTheme(
         backgroundColor: AppColors.ivory,
-        foregroundColor: AppColors.navy,
+        foregroundColor: AppColors.ink,
         elevation: 0,
         centerTitle: true,
         titleTextStyle: TextStyle(
           fontSize: 18,
           fontWeight: FontWeight.w800,
-          color: AppColors.navy,
+          color: AppColors.ink,
         ),
       ),
       cardTheme: CardThemeData(
@@ -151,10 +155,10 @@ abstract final class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: AppColors.navy,
-          foregroundColor: Colors.white,
+          backgroundColor: AppColors.woodDark,
+          foregroundColor: AppColors.ivory,
           disabledBackgroundColor: AppColors.line,
-          disabledForegroundColor: AppColors.navySoft,
+          disabledForegroundColor: AppColors.inkSoft,
           padding: buttonPadding,
           shape: buttonShape,
           textStyle: buttonText,
@@ -162,8 +166,8 @@ abstract final class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: AppColors.navy,
-          side: const BorderSide(color: AppColors.navy, width: 1.5),
+          foregroundColor: AppColors.ink,
+          side: const BorderSide(color: AppColors.woodDark, width: 1.5),
           padding: buttonPadding,
           shape: buttonShape,
           textStyle: buttonText,
@@ -186,12 +190,12 @@ abstract final class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusChip),
-          borderSide: const BorderSide(color: AppColors.navy, width: 1.5),
+          borderSide: const BorderSide(color: AppColors.ink, width: 1.5),
         ),
       ),
       snackBarTheme: const SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.navy,
+        backgroundColor: AppColors.woodDark,
       ),
     );
   }

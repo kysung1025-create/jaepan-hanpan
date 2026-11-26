@@ -16,7 +16,7 @@ class Disclaimer extends StatelessWidget {
         Icon(
           Icons.info_outline_rounded,
           size: 14,
-          color: context.tokens.navySoft,
+          color: context.tokens.inkSoft,
         ),
         const SizedBox(width: AppTokens.xs),
         Flexible(

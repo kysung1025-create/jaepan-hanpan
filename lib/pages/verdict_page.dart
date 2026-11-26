@@ -1,12 +1,13 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../models/room_session.dart';
 import '../models/side.dart';
 import '../models/verdict.dart';
 import '../theme/app_theme.dart';
-import '../widgets/courtroom_scene.dart';
+import '../widgets/court_art.dart';
 import '../widgets/disclaimer.dart';
-import '../widgets/judge_mascot.dart';
 import 'code_entry_page.dart';
 
 /// 5. 결과: 마스코트가 망치를 치고, 금색 판결 카드에 결과와 이유를 보여준다.
@@ -27,18 +28,13 @@ class _VerdictPageState extends State<VerdictPage>
     duration: const Duration(milliseconds: 700),
   );
 
-  // 들어 올림 → 탕! → 살짝 튕김
-  late final Animation<double> _angle = TweenSequence<double>([
-    TweenSequenceItem(tween: Tween(begin: -0.35, end: -1.0), weight: 45),
-    TweenSequenceItem(
-      tween: Tween(
-        begin: -1.0,
-        end: 0.5,
-      ).chain(CurveTween(curve: Curves.easeIn)),
-      weight: 20,
-    ),
-    TweenSequenceItem(tween: Tween(begin: 0.5, end: 0.3), weight: 35),
-  ]).animate(_strike);
+  /// 망치가 내려치는 순간(0.6 이후) 법정 그림이 짧게 흔들린다.
+  double get _shake {
+    final v = _strike.value;
+    if (v < 0.6) return 0;
+    final t = (v - 0.6) / 0.4;
+    return math.sin(t * math.pi * 4) * 6 * (1 - t);
+  }
 
   @override
   void initState() {
@@ -81,10 +77,12 @@ class _VerdictPageState extends State<VerdictPage>
                   children: [
                     AnimatedBuilder(
                       animation: _strike,
-                      builder: (context, _) => CourtroomScene(
-                        showPartyDesks: false,
-                        sparkle: _strike.value > 0.6 ? 1 - _strike.value : 0,
-                        judge: JudgeMascot(gavelAngle: _angle.value),
+                      builder: (context, _) => Transform.translate(
+                        offset: Offset(0, _shake),
+                        child: Transform.scale(
+                          scale: 1.06,
+                          child: const CourtArt(region: CourtArt.bench),
+                        ),
                       ),
                     ),
                     Positioned(

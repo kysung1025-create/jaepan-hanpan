@@ -6,7 +6,7 @@ import '../court/court_state.dart';
 import '../dev/dummy.dart';
 import '../models/room_session.dart';
 import '../theme/app_theme.dart';
-import '../widgets/judge_mascot.dart';
+import '../widgets/court_art.dart';
 import '../widgets/state_views.dart';
 import 'code_entry_page.dart';
 import 'verdict_page.dart';
@@ -171,7 +171,7 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
           // 재판관석
           Row(
             children: [
-              const JudgeMascot(size: 72),
+              const CourtAvatar.judge(size: 72),
               const SizedBox(width: AppTokens.sm),
               Expanded(child: _SpeechBubble(text: judgeLine)),
             ],
@@ -262,7 +262,7 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const JudgeMascot(size: 160, blink: 1),
+          const CourtAvatar.judge(size: 160),
           const SizedBox(height: AppTokens.md),
           Text('재판장이 판결문을 쓰고 있어요', style: text.titleLarge),
           const SizedBox(height: AppTokens.xs),
@@ -370,7 +370,7 @@ class _SubmitStatus extends StatelessWidget {
             child: Icon(
               done ? Icons.check_circle_rounded : Icons.edit_note_rounded,
               key: ValueKey(done),
-              color: done ? color : context.tokens.navySoft,
+              color: done ? color : context.tokens.inkSoft,
               size: 32,
             ),
           ),
