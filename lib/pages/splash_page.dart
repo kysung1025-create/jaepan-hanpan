@@ -3,11 +3,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
-import '../widgets/courtroom_scene.dart';
-import '../widgets/judge_mascot.dart';
+import '../widgets/court_art.dart';
 import 'code_entry_page.dart';
 
-/// 1. 인트로: 재판장 마스코트와 반짝이는 문장. 화면 어디든 터치하면 다음으로.
+/// 1. 인트로: 법정 일러스트 위에 로고와 A·B 대결 구도. 화면 어디든 터치하면 다음으로.
 class SplashPage extends StatefulWidget {
   const SplashPage({super.key});
 
@@ -42,80 +41,158 @@ class _SplashPageState extends State<SplashPage>
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final tokens = context.tokens;
+    final panel = tokens.ink.withValues(alpha: 0.9);
     return Scaffold(
+      backgroundColor: tokens.ink,
       body: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: _next,
         child: AnimatedBuilder(
           animation: _motion,
           builder: (context, _) {
-            final t = _motion.value;
-            final wave = math.sin(t * 2 * math.pi);
-            // 문장 반짝임: 한 주기 앞쪽 절반에서만 번쩍
-            final sparkle = t < 0.5 ? math.sin(t * 2 * math.pi) : 0.0;
-            // 깜빡임: 주기 끝 무렵 잠깐
-            final blink = t > 0.92
-                ? math.sin((t - 0.92) / 0.08 * math.pi)
-                : 0.0;
+            final wave = math.sin(_motion.value * 2 * math.pi);
+            final glow = (wave + 1) / 2; // 0~1
             return Stack(
               fit: StackFit.expand,
               children: [
-                CourtroomScene(
-                  sparkle: sparkle,
-                  judge: Transform.translate(
-                    offset: Offset(0, wave * 4),
-                    child: JudgeMascot(
-                      gavelAngle: -0.35 + wave * 0.12,
-                      blink: blink,
-                    ),
-                  ),
+                // 아주 천천히 숨 쉬듯 확대되는 법정 일러스트
+                Transform.scale(
+                  scale: 1.02 + 0.02 * wave,
+                  child: const CourtArt(region: CourtArt.portrait),
                 ),
                 SafeArea(
                   child: Column(
                     children: [
-                      const Spacer(flex: 9),
-                      Text(
-                        '재판한판',
-                        style: text.displaySmall?.copyWith(
-                          color: Colors.white,
-                          shadows: [
-                            Shadow(
-                              color: tokens.woodDark,
-                              blurRadius: 0,
-                              offset: const Offset(0, 3),
+                      // 로고 명판
+                      Container(
+                        margin: const EdgeInsets.fromLTRB(
+                          AppTokens.lg,
+                          AppTokens.lg,
+                          AppTokens.lg,
+                          0,
+                        ),
+                        padding: const EdgeInsets.fromLTRB(
+                          AppTokens.lg,
+                          AppTokens.md,
+                          AppTokens.lg,
+                          AppTokens.lg,
+                        ),
+                        decoration: BoxDecoration(
+                          color: panel,
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(color: tokens.gold, width: 2),
+                        ),
+                        child: Column(
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: tokens.gold,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: tokens.goldLight.withValues(
+                                      alpha: 0.6 * glow,
+                                    ),
+                                    blurRadius: 24 * glow,
+                                    spreadRadius: 4 * glow,
+                                  ),
+                                ],
+                              ),
+                              child: Icon(
+                                Icons.balance_rounded,
+                                color: tokens.ink,
+                              ),
+                            ),
+                            const SizedBox(height: AppTokens.sm),
+                            Text(
+                              '재판한판',
+                              style: text.displaySmall?.copyWith(
+                                color: tokens.ivory,
+                              ),
+                            ),
+                            const SizedBox(height: AppTokens.xs),
+                            Text(
+                              '사소한 논쟁도, 이제는 재판으로!',
+                              style: text.titleMedium?.copyWith(
+                                color: tokens.goldLight,
+                              ),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: AppTokens.xs),
-                      Text(
-                        '사소한 논쟁도, 이제는 재판으로!',
-                        style: text.titleMedium?.copyWith(
-                          color: tokens.goldLight,
-                        ),
-                      ),
                       const Spacer(),
-                      Opacity(
-                        opacity: 0.55 + 0.45 * wave.abs(),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppTokens.md,
-                            vertical: AppTokens.sm,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.ivory,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            '화면을 터치해서 입장하세요',
-                            style: text.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
+                    ],
+                  ),
+                ),
+                // 하단 대결 패널
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: panel,
+                      border: Border(
+                        top: BorderSide(color: tokens.gold, width: 2),
+                      ),
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppTokens.lg,
+                          AppTokens.lg,
+                          AppTokens.lg,
+                          AppTokens.xl,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                CourtAvatar(
+                                  region: CourtArt.rabbitFace,
+                                  size: 80,
+                                  borderColor: tokens.sideA,
+                                  semanticLabel: 'A측 토끼',
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppTokens.lg,
+                                  ),
+                                  child: Text(
+                                    'VS',
+                                    style: text.headlineSmall?.copyWith(
+                                      color: tokens.goldLight,
+                                    ),
+                                  ),
+                                ),
+                                CourtAvatar(
+                                  region: CourtArt.bearFace,
+                                  size: 80,
+                                  borderColor: tokens.sideB,
+                                  semanticLabel: 'B측 곰',
+                                ),
+                              ],
                             ),
-                          ),
+                            const SizedBox(height: AppTokens.md),
+                            Opacity(
+                              opacity: 0.55 + 0.45 * glow,
+                              child: Text(
+                                '화면을 터치해서 입장하세요',
+                                style: text.bodyLarge?.copyWith(
+                                  color: tokens.ivory,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: AppTokens.xl),
-                    ],
+                    ),
                   ),
                 ),
               ],

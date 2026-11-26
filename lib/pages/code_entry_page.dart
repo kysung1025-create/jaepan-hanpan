@@ -7,7 +7,7 @@ import '../models/room_info.dart';
 import '../models/room_session.dart';
 import '../models/side.dart';
 import '../theme/app_theme.dart';
-import '../widgets/judge_mascot.dart';
+import '../widgets/court_art.dart';
 import 'waiting_room_page.dart';
 
 /// 2. 방 코드 입력: 코드로 참여하거나 방을 만든다.
@@ -121,7 +121,19 @@ class _CodeEntryPageState extends State<CodeEntryPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Center(child: JudgeMascot(size: 120)),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+                    child: Container(
+                      height: 180,
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(color: tokens.gold, width: 4),
+                        ),
+                      ),
+                      child: const CourtArt(region: CourtArt.bench),
+                    ),
+                  ),
+                  const SizedBox(height: AppTokens.sm),
                   const SizedBox(height: AppTokens.sm),
                   Text(
                     '법정에 입장하기',
