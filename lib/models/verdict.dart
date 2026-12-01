@@ -73,11 +73,11 @@ class Verdict {
   Scores scoresOf(Side side) => side == Side.a ? scoresA : scoresB;
 
   factory Verdict.fromMap(Map<String, dynamic> map) {
-    final scores = map['scores'] as Map<String, dynamic>;
+    final scores = Map<String, dynamic>.from(map['scores'] as Map);
     final winner = map['winner'] as String;
     return Verdict(
-      scoresA: Scores.fromMap(scores['A'] as Map<String, dynamic>),
-      scoresB: Scores.fromMap(scores['B'] as Map<String, dynamic>),
+      scoresA: Scores.fromMap(Map<String, dynamic>.from(scores['A'] as Map)),
+      scoresB: Scores.fromMap(Map<String, dynamic>.from(scores['B'] as Map)),
       winner: winner == 'draw' ? null : Side.fromCode(winner),
       reason: map['reason'] as String,
       compromise: map['compromise'] as String,
