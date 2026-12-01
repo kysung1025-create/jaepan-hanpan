@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
 import '../core/limits.dart';
@@ -5,6 +8,8 @@ import '../court/court_controller.dart';
 import '../court/court_state.dart';
 import '../dev/dummy.dart';
 import '../models/room_session.dart';
+import '../models/side.dart';
+import '../services/firebase_room_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/judge_mascot.dart';
 import '../widgets/state_views.dart';
@@ -25,37 +30,70 @@ class CourtSessionPage extends StatefulWidget {
 
 class _CourtSessionPageState extends State<CourtSessionPage> {
   final _input = TextEditingController();
-  late final DummyCourtServer _server;
+  late final FirebaseRoomService? _rooms;
+  DummyCourtServer? _previewServer;
   late final CourtController _court;
+  StreamSubscription<RoomSnapshot>? _roomSubscription;
+  Timer? _judgingRetryTimer;
   bool _navigated = false;
+  bool _judgingRequestInFlight = false;
+  String? _roomError;
+  String? _verdictError;
+  String? _judgingError;
+  DateTime? _nextJudgingRetryAt;
 
   RoomSession get s => widget.session;
 
   @override
   void initState() {
     super.initState();
-    // TODO(5단계): SubmissionRepository + Cloud Functions + 방 문서 스트림으로 교체.
-    _server = DummyCourtServer(
-      onChange: (snap) {
-        _court.syncFromServer(
-          phase: snap.phase,
-          phaseEndsAt: snap.phaseEndsAt,
-          opponentSubmitted: snap.opponentSubmitted,
-        );
-      },
-    );
-    _court = CourtController(
-      submit: _server.submit,
-      requestAdvance: _server.advance,
-    )..addListener(_onCourtChanged);
-    _server.start();
+    if (Firebase.apps.isNotEmpty) {
+      _rooms = FirebaseRoomService();
+      _court = CourtController(
+        submit: (turnIndex, text) =>
+            _rooms!.submitArgument(s.room.code, turnIndex, text),
+        requestAdvance: () => _rooms!.advanceCourt(s.room.code),
+      )..addListener(_onCourtChanged);
+      _roomSubscription = _rooms!
+          .watchRoom(s.room.code)
+          .listen(
+            _syncRoom,
+            onError: (Object _) {
+              if (mounted) {
+                setState(
+                  () => _roomError =
+                      '재판 상태를 불러오지 못했어요. 네트워크와 Firebase 설정을 확인해 주세요.',
+                );
+              }
+            },
+          );
+    } else {
+      // Firebase가 초기화되지 않은 Widget Preview/기존 화면 테스트용.
+      _rooms = null;
+      _previewServer = DummyCourtServer(
+        onChange: (snapshot) => _court.syncFromServer(
+          phase: snapshot.phase,
+          turnIndex: snapshot.turnIndex,
+          isMyTurn: true,
+          phaseEndsAt: snapshot.phaseEndsAt,
+          turnSubmitted: snapshot.turnSubmitted,
+        ),
+      );
+      _court = CourtController(
+        submit: _previewServer!.submit,
+        requestAdvance: _previewServer!.advance,
+      )..addListener(_onCourtChanged);
+      _previewServer!.start();
+    }
   }
 
   @override
   void dispose() {
     _court.removeListener(_onCourtChanged);
     _court.dispose();
-    _server.dispose();
+    _roomSubscription?.cancel();
+    _judgingRetryTimer?.cancel();
+    _previewServer?.dispose();
     _input.dispose();
     super.dispose();
   }
@@ -63,12 +101,95 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
   void _onCourtChanged() {
     if (_court.state.phase == CourtPhase.done && !_navigated) {
       _navigated = true;
-      // TODO(6단계): verdicts/final 문서에서 읽어 온다.
+      unawaited(_openVerdict());
+    }
+  }
+
+  void _syncRoom(RoomSnapshot snapshot) {
+    final previousTurnIndex = _court.state.turnIndex;
+    if (previousTurnIndex != snapshot.turnIndex) {
+      _input.clear();
+    }
+    final opponentId = snapshot.participantIds.firstWhere(
+      (id) => id != s.myUserId,
+      orElse: () => '',
+    );
+    _court.syncFromServer(
+      phase: snapshot.phase,
+      turnIndex: snapshot.turnIndex,
+      isMyTurn: snapshot.activeUserId == s.myUserId,
+      phaseEndsAt: snapshot.phaseEndsAt,
+      mySubmitted: snapshot.submittedUserIds.contains(s.myUserId),
+      turnSubmitted: snapshot.submittedUserIds.contains(
+        snapshot.activeUserId,
+      ),
+      opponentSubmitted:
+          opponentId.isNotEmpty &&
+          snapshot.submittedUserIds.contains(opponentId),
+    );
+    if (snapshot.phase == CourtPhase.judging && !_judgingRequestInFlight) {
+      unawaited(_driveJudging());
+      _judgingRetryTimer ??= Timer.periodic(const Duration(seconds: 15), (_) {
+        unawaited(_driveJudging());
+      });
+    } else if (snapshot.phase != CourtPhase.judging) {
+      _judgingRetryTimer?.cancel();
+      _judgingRetryTimer = null;
+    }
+    if (_roomError != null && mounted) setState(() => _roomError = null);
+  }
+
+  Future<void> _driveJudging() async {
+    if (_judgingRequestInFlight ||
+        _rooms == null ||
+        (_nextJudgingRetryAt != null &&
+            DateTime.now().isBefore(_nextJudgingRetryAt!))) {
+      return;
+    }
+    _judgingRequestInFlight = true;
+    try {
+      await _rooms.advanceCourt(s.room.code);
+      _nextJudgingRetryAt = null;
+      if (mounted && _judgingError != null) {
+        setState(() => _judgingError = null);
+      }
+    } catch (error, stackTrace) {
+      debugPrint('[CourtSessionPage] verdict request failed: $error');
+      debugPrintStack(
+        label: '[CourtSessionPage] verdict request stack trace',
+        stackTrace: stackTrace,
+      );
+      // A failed AI request releases its Firestore lock. The room stream then
+      // triggers another attempt while the case is still in the judging phase.
+      _nextJudgingRetryAt = DateTime.now().add(const Duration(seconds: 15));
+      if (mounted) {
+        setState(
+          () => _judgingError =
+              '판결 연결에 실패해 다시 시도하고 있어요. Firebase AI 설정과 App Check 토큰을 확인해 주세요.',
+        );
+      }
+    } finally {
+      _judgingRequestInFlight = false;
+    }
+  }
+
+  Future<void> _openVerdict() async {
+    try {
+      final verdict = _rooms == null
+          ? Dummy.verdict
+          : await _rooms.getVerdict(s.room.code);
+      if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => VerdictPage(session: s, verdict: Dummy.verdict),
+          builder: (_) => VerdictPage(session: s, verdict: verdict),
         ),
       );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _navigated = false;
+        _verdictError = '판결 결과를 불러오지 못했어요. 다시 시도해 주세요.';
+      });
     }
   }
 
@@ -77,7 +198,7 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('재판에서 나갈까요?'),
-        content: const Text('지금 나가면 이번 재판은 진행되지 않아요.'),
+        content: const Text('화면을 나가도 제출한 변론은 재판 결과에 반영될 수 있어요.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -91,7 +212,12 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
       ),
     );
     if (leave == true && mounted) {
-      // TODO(5단계): RoomService.leaveRoom 으로 이탈을 상대에게 알린다.
+      try {
+        await _rooms?.leaveRoom(s.room.code);
+      } catch (_) {
+        // 네트워크가 끊겨도 사용자가 화면을 나갈 수 있게 한다.
+      }
+      if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const CodeEntryPage()),
         (_) => false,
@@ -127,11 +253,39 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
             listenable: _court,
             builder: (context, _) {
               final st = _court.state;
+              if (_verdictError != null) {
+                return Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_verdictError!, textAlign: TextAlign.center),
+                      const SizedBox(height: AppTokens.md),
+                      FilledButton(
+                        onPressed: () {
+                          setState(() => _verdictError = null);
+                          _navigated = true;
+                          unawaited(_openVerdict());
+                        },
+                        child: const Text('다시 불러오기'),
+                      ),
+                    ],
+                  ),
+                );
+              }
+              if (_roomError != null) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppTokens.lg),
+                    child: Text(_roomError!, textAlign: TextAlign.center),
+                  ),
+                );
+              }
               return switch (st.phase) {
                 CourtPhase.waiting => const LoadingView(
                   message: '재판을 준비하고 있어요…',
                 ),
-                CourtPhase.writing => _writing(context, st),
+                CourtPhase.writing || CourtPhase.rebuttal =>
+                  _writing(context, st),
                 CourtPhase.judging || CourtPhase.done => _judging(context),
               };
             },
@@ -144,18 +298,24 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
   Widget _writing(BuildContext context, CourtState st) {
     final text = Theme.of(context).textTheme;
     final tokens = context.tokens;
-    final color = s.mySide.color(context);
-    final urgent = st.remainingSeconds <= 10 && !st.submitted;
+    final turnSide = st.turnIndex.isEven ? Side.a : Side.b;
+    final isRebuttal = st.turnIndex >= 2;
+    final currentTurn = '${turnSide.label}측 ${isRebuttal ? '반론' : '변론'}';
+    final color = turnSide.color(context);
+    final urgent = st.isMyTurn && st.remainingSeconds <= 10 && !st.submitted;
 
     final String judgeLine;
-    if (st.submitted && st.opponentSubmitted) {
-      judgeLine = '양측 변론 접수 완료! 곧 판결합니다.';
-    } else if (st.submitted) {
-      judgeLine = '제출 완료! 상대방 변론을 기다리고 있어요.';
+    if (st.turnSubmitted) {
+      judgeLine = '$currentTurn 제출 완료! 다음 순서로 넘어가고 있어요.';
     } else if (urgent) {
       judgeLine = '시간이 얼마 남지 않았어요! 마감되면 자동 제출돼요.';
+    } else if (!st.isMyTurn) {
+      judgeLine = '$currentTurn 차례예요. 상대가 제출하거나 1분이 지나면 다음 순서로 넘어갑니다.';
     } else {
-      judgeLine = '1분 동안 "${s.room.stanceOf(s.mySide)}" 입장을 변론해 주세요!';
+      final stance = s.room.stanceOf(s.mySide);
+      judgeLine = isRebuttal
+          ? '상대방의 주장에 답하는 반론을 1분 안에 작성해 주세요.'
+          : '"$stance" 입장을 1분 안에 변론해 주세요!';
     }
 
     return Padding(
@@ -177,24 +337,50 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
             ],
           ),
           const SizedBox(height: AppTokens.md),
-          // 타이머 + 제출 현황
+          // A 변론 → B 변론 → A 반론 → B 반론 순서를 표시한다.
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: List.generate(4, (index) {
+              final isCurrent = index == st.turnIndex;
+              final isDone = index < st.turnIndex;
+              final sideLabel = index.isEven ? 'A' : 'B';
+              final stageLabel = index < 2 ? '변론' : '반론';
+              final stepColor = (index.isEven ? Side.a : Side.b).color(context);
+              return Expanded(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 3,
+                    vertical: AppTokens.xs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isCurrent ? stepColor : Colors.white,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusChip),
+                    border: Border.all(color: stepColor),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '${isDone ? '✓ ' : ''}$sideLabel $stageLabel',
+                      style: text.labelSmall?.copyWith(
+                        color: isCurrent ? Colors.white : stepColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
+          const SizedBox(height: AppTokens.sm),
+          // 현재 차례의 타이머
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              _SubmitStatus(
-                label: '나 (${s.mySide.label})',
-                color: color,
-                done: st.submitted,
-              ),
               _TimerDial(
                 seconds: st.remainingSeconds,
                 progress: st.progress,
                 color: urgent ? tokens.danger : color,
-              ),
-              _SubmitStatus(
-                label: '상대 (${s.mySide.opposite.label})',
-                color: s.mySide.opposite.color(context),
-                done: st.opponentSubmitted,
               ),
             ],
           ),
@@ -210,7 +396,11 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
               expands: true,
               textAlignVertical: TextAlignVertical.top,
               decoration: InputDecoration(
-                hintText: '근거를 들어 주장해 보세요. 상대의 반론을 미리 짚으면 점수가 올라가요!',
+                hintText: st.isMyTurn
+                    ? (isRebuttal
+                          ? '상대방의 변론에 답해 보세요.'
+                          : '근거를 들어 입장을 주장해 보세요.')
+                    : '상대방의 차례입니다. 잠시 기다려 주세요.',
                 fillColor: st.canEdit ? Colors.white : tokens.ivoryDeep,
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(AppTokens.radiusChip),
@@ -249,7 +439,13 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
                         ? Icons.check_circle_rounded
                         : Icons.send_rounded,
                   ),
-            label: Text(st.submitted ? '제출 완료' : '변론 제출하기'),
+            label: Text(
+              st.submitted
+                  ? '제출 완료'
+                  : isRebuttal
+                  ? '반론 제출하기'
+                  : '변론 제출하기',
+            ),
           ),
         ],
       ),
@@ -266,7 +462,18 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
           const SizedBox(height: AppTokens.md),
           Text('재판장이 판결문을 쓰고 있어요', style: text.titleLarge),
           const SizedBox(height: AppTokens.xs),
-          Text('양측 변론을 꼼꼼히 비교하는 중…', style: text.bodyMedium),
+          Text('양측의 변론과 반론을 꼼꼼히 비교하는 중…', style: text.bodyMedium),
+          if (_judgingError != null) ...[
+            const SizedBox(height: AppTokens.sm),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppTokens.lg),
+              child: Text(
+                _judgingError!,
+                style: text.bodySmall?.copyWith(color: context.tokens.danger),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
           const SizedBox(height: AppTokens.lg),
           const SizedBox(width: 160, child: LinearProgressIndicator()),
         ],
@@ -347,43 +554,3 @@ class _TimerDial extends StatelessWidget {
   }
 }
 
-class _SubmitStatus extends StatelessWidget {
-  const _SubmitStatus({
-    required this.label,
-    required this.color,
-    required this.done,
-  });
-
-  final String label;
-  final Color color;
-  final bool done;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return SizedBox(
-      width: 88,
-      child: Column(
-        children: [
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 250),
-            child: Icon(
-              done ? Icons.check_circle_rounded : Icons.edit_note_rounded,
-              key: ValueKey(done),
-              color: done ? color : context.tokens.navySoft,
-              size: 32,
-            ),
-          ),
-          Text(label, style: text.bodySmall, textAlign: TextAlign.center),
-          Text(
-            done ? '제출 완료' : '작성 중…',
-            style: text.bodySmall?.copyWith(
-              color: done ? color : null,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}

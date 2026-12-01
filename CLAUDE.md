@@ -36,15 +36,15 @@
 
 ## 기술 스택
 - 앱: Flutter
-- 백엔드: Firebase (Authentication 익명 로그인, Cloud Firestore, Cloud Functions)
-- AI: 외부 AI API (Cloud Functions에서만 호출)
-- 별도 Spring Boot 서버 없이 Firebase 관리형 기능으로 시작
+- 백엔드: Firebase Spark (Authentication 익명 로그인, Cloud Firestore)
+- AI: `firebase_ai`의 Firebase AI Logic 클라이언트 SDK, Gemini Developer API
+- 로컬 개인 테스트용으로 별도 서버나 Cloud Functions를 두지 않는다.
 
 ### 보안·비용 원칙 (중요)
-- AI API 키는 Flutter 앱에 절대 넣지 않는다. Cloud Functions의 시크릿으로만 관리한다.
-- 재판 단계 전환과 종료 시각은 서버 시각(`phaseEndsAt`) 기준으로 판단한다.
-- Firestore Security Rules를 일찍 작성한다. 상대방의 주장은 판결 전까지 보이지 않게 한다. 방 참여자만 해당 방의 채팅과 데이터를 읽을 수 있다.
-- 비용 보호: 사용자당 하루 재판 횟수 제한, 주장·채팅 글자 수 제한, 방당 판결은 한 번만 생성하고 결과를 저장한다.
+- Gemini API 키를 앱에 넣지 않는다. Firebase AI Logic SDK를 사용하고 Firebase App Check 디버그 토큰을 로컬 테스트 기기별로 등록한다.
+- Firestore Security Rules로 참가자 권한, 입력 길이, 재판 단계, 점수 범위를 검사한다. 변론 원문은 `judging` 단계 전까지 다른 참가자가 읽지 못하게 한다.
+- 주장·채팅 글자 수 제한을 두고 방당 판결을 저장한다. 클라이언트가 AI 호출과 결과 저장을 하므로 운영 서비스 수준의 조작 방지와 일일 호출 제한은 보장하지 않는다.
+- 프로젝트는 Spark 요금제를 유지하고 Firebase AI Logic에서 결제 없이 사용할 수 있는 모델만 사용한다.
 
 ## 화면 구성
 | 순서 | 화면 | 클래스 | 역할 |
@@ -67,12 +67,13 @@ waiting(대기) → writing(각자 1분 작성, 동시 진행) → judging(AI �
 ```
 - 타이머 종료 시 작성 중인 내용을 자동 제출한다. 빈 제출은 "미제출"로 처리해 AI에 전달한다.
 - 예외 처리: 시간 초과, 중복 제출, 상대방 이탈(대기실·재판 중), AI 호출 실패 시 재시도 또는 안내.
-- 시간이 끝났을 때 다음 단계로 넘기는 주체: 클라이언트가 Cloud Function을 호출하고, Function이 `phaseEndsAt`을 검증해서 전환한다.
+- 시간이 끝났을 때 참가자 클라이언트가 Firestore transaction으로 `phaseEndsAt`과 제출 상태를 확인하고 `judging`으로 전환한다. Firestore Rules가 허용된 상태 변경만 통과시킨다.
 
 ## Firestore 데이터 구조
 ```
 rooms/{roomId}                  // roomId = 방 코드
-  topic, hostId, status, phase, phaseEndsAt, createdAt
+  topic, stanceA, stanceB, hostId, participantIds, submittedUserIds
+  status, phase, phaseEndsAt, judgeLockOwner, judgeLockToken, judgeLockAt
   participants/{userId}         // nickname, side(A/B), joinedAt
   messages/{messageId}          // userId, text, createdAt  (대기실 실시간 채팅)
   submissions/{userId}          // text, submittedAt
@@ -93,7 +94,7 @@ rooms/{roomId}                  // roomId = 방 코드
 - 취향·선호형: 우열보다 설득력 비교, 무승부 허용
 - 관계·생활형: 맥락을 고려하고 현실적 절충안 제안
 
-판결 응답은 JSON(점수, 승자 또는 무승부, 판정 이유, 절충안)이며, Cloud Function에서 형식을 검증한 뒤 저장한다.
+Firebase AI Logic에서 구조화된 JSON을 반환받는다. Flutter가 점수 범위와 문장을 확인하고 총점으로 승자를 계산해 저장한다.
 한쪽을 무조건 승자로 만들지 않고, 말투는 친근하되 패자를 조롱하지 않는다. 욕설·혐오 표현이 있으면 판단 대신 안내 문구로 응답한다.
 
 ## MVP 범위 (3주)
@@ -101,7 +102,7 @@ rooms/{roomId}                  // roomId = 방 코드
 - 인트로 화면, 방 코드 입력(참여·만들기)
 - 대기실: 참가자 상태 동기화, 실시간 채팅, 나가기, 재판 시작
 - 재판 화면: 1분 타이머와 텍스트 주장 작성·제출
-- AI 판단: 점수·승자·판정 이유·절충안 생성
+- AI 판단: `firebase_ai`로 점수·승자·판정 이유·절충안 생성
 - 결과 화면과 결과 저장
 
 **후속 버전 (3주 이후, 지금 만들지 않는다)**
@@ -117,7 +118,7 @@ rooms/{roomId}                  // roomId = 방 코드
 ## 코드 구조 원칙
 - 재판 진행 로직(`CourtController`, `CourtPhase`, `CourtState`)은 UI와 Firebase에서 분리하고 단위 테스트를 작성한다.
 - Firebase 접근은 Repository 계층(`RoomService`, `ChatRepository`, `SubmissionRepository`)을 통해서만 한다.
-- AI 판결은 Cloud Function(`VerdictFunction`)에서 처리한다.
+- Firebase 접근과 AI 호출은 Flutter 서비스 계층에서 처리한다. AI 점수 JSON은 클라이언트에서 확인하고 저장한다.
 - 공통 색상·폰트·간격은 `ThemeData`에 모은다.
 
 ## 개발 규칙
@@ -128,7 +129,7 @@ rooms/{roomId}                  // roomId = 방 코드
 
 ## 3주 로드맵
 - **1주차 (기반·방 입장)**: 테마·공통 위젯·인트로/방 코드/대기실 화면 틀 / 재판 상태 모델·타이머 프로토타입 / Firebase 설정·방 생성·참여·데이터 구조. 주말 확인: 두 기기에서 같은 방에 입장
-- **2주차 (채팅·재판·AI 연결)**: 대기실 실시간 채팅·재판 화면·실시간 상태 연결 / 주장 제출·phase 전환·예외 처리 / Firestore 동기화·AI Cloud Function. 주말 확인: 주장 제출부터 AI 판결까지 성공
+- **2주차 (채팅·재판·AI 연결)**: 대기실 실시간 채팅·재판 화면·실시간 상태 연결 / 주장 제출·phase 전환·예외 처리 / Firestore 동기화·Firebase AI Logic. 주말 확인: 주장 제출부터 AI 판결까지 성공
 - **3주차 (결과·테스트)**: 결과 화면·인트로 모션·화면 개선 / 타임아웃·이탈·중복 제출 통합 테스트 / 결과 저장·AI 오류 대응·보안·비용 점검. 최종 확인: 인트로부터 결과까지 완주
 
 ## 디자인 방향
