@@ -1,0 +1,384 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function roomPath(roomCode) {
+      return /databases/$(database)/documents/rooms/$(roomCode);
+    }
+
+    function roomData(roomCode) {
+      return get(roomPath(roomCode)).data;
+    }
+
+    function isMember(roomCode) {
+      return signedIn()
+        && exists(roomPath(roomCode))
+        && request.auth.uid in roomData(roomCode).participantIds;
+    }
+
+    function validScore(score, logicMax, evidenceMax, rebuttalMax, clarityMax) {
+      return score is map
+        && score.keys().hasAll(['logic', 'evidence', 'rebuttal', 'clarity'])
+        && score.keys().hasOnly(['logic', 'evidence', 'rebuttal', 'clarity'])
+        && score.logic is int && score.logic >= 0 && score.logic <= logicMax
+        && score.evidence is int && score.evidence >= 0 && score.evidence <= evidenceMax
+        && score.rebuttal is int && score.rebuttal >= 0 && score.rebuttal <= rebuttalMax
+        && score.clarity is int && score.clarity >= 0 && score.clarity <= clarityMax;
+    }
+
+    match /rooms/{roomCode} {
+      function member() {
+        return signedIn() && request.auth.uid in resource.data.participantIds;
+      }
+
+      function canJoin() {
+        return signedIn()
+          && resource.data.status == 'open'
+          && resource.data.phase == 'waiting'
+          && resource.data.participantIds.size() == 1
+          && resource.data.hostId != request.auth.uid
+          && !(request.auth.uid in resource.data.participantIds)
+          && request.resource.data.participantIds.size() == 2
+          && request.auth.uid in request.resource.data.participantIds
+          && resource.data.hostId in request.resource.data.participantIds
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participantIds']);
+      }
+
+      function canCloseWhileWaiting() {
+        return member()
+          && request.auth.uid == resource.data.hostId
+          && resource.data.phase == 'waiting'
+          && request.resource.data.status == 'closed'
+          && request.resource.data.closedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt']);
+      }
+
+      function canLeaveWhileWaiting() {
+        let participantPath = /databases/$(database)/documents/rooms/$(roomCode)/participants/$(request.auth.uid);
+        return member()
+          && request.auth.uid != resource.data.hostId
+          && resource.data.phase == 'waiting'
+          && resource.data.participantIds.size() == 2
+          && request.resource.data.participantIds.size() == 1
+          && request.resource.data.participantIds[0] == resource.data.hostId
+          && !(request.auth.uid in request.resource.data.participantIds)
+          && !existsAfter(participantPath)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participantIds']);
+      }
+
+      function canStartTrial() {
+        let participantA = /databases/$(database)/documents/rooms/$(roomCode)/participants/$(resource.data.participantIds[0]);
+        let participantB = /databases/$(database)/documents/rooms/$(roomCode)/participants/$(resource.data.participantIds[1]);
+        return member()
+          && request.auth.uid == resource.data.hostId
+          && resource.data.status == 'open'
+          && resource.data.phase == 'waiting'
+          && resource.data.participantIds.size() == 2
+          && exists(participantA)
+          && exists(participantB)
+          && request.resource.data.phase == 'writing'
+          && request.resource.data.turnIndex == 0
+          && request.resource.data.activeTurn == 'openingA'
+          && request.resource.data.activeUserId == resource.data.participantIds[0]
+          && request.resource.data.phaseStartedAt == request.time
+          && request.resource.data.phaseEndsAt is timestamp
+          && request.resource.data.phaseEndsAt > request.time
+          && request.resource.data.phaseEndsAt <= request.time + duration.value(65, 's')
+          && request.resource.data.submittedUserIds == []
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'phase', 'turnIndex', 'activeTurn', 'activeUserId',
+            'phaseStartedAt', 'phaseEndsAt', 'submittedUserIds'
+          ]);
+      }
+
+      function canSubmit() {
+        let submissionPath = /databases/$(database)/documents/rooms/$(roomCode)/submissions/$(request.auth.uid)/turns/$(resource.data.activeTurn);
+        return member()
+          && resource.data.phase in ['writing', 'rebuttal']
+          && resource.data.activeUserId == request.auth.uid
+          && resource.data.phaseEndsAt > request.time
+          && !(request.auth.uid in resource.data.submittedUserIds)
+          && request.resource.data.submittedUserIds == [request.auth.uid]
+          && resource.data.submittedUserIds == []
+          && getAfter(submissionPath).data.userId == request.auth.uid
+          && getAfter(submissionPath).data.turn == resource.data.activeTurn
+          && getAfter(submissionPath).data.turnIndex == resource.data.turnIndex
+          && getAfter(submissionPath).data.submittedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['submittedUserIds']);
+      }
+
+      function currentTurnReady() {
+        return resource.data.activeUserId in resource.data.submittedUserIds
+          || resource.data.phaseEndsAt <= request.time;
+      }
+
+      function canAdvanceTurn() {
+        let nextTurnIndex = resource.data.turnIndex + 1;
+        let nextTurnIsValid = (
+          (nextTurnIndex == 1
+            && request.resource.data.phase == 'writing'
+            && request.resource.data.activeTurn == 'openingB'
+            && request.resource.data.activeUserId == resource.data.participantIds[1])
+          || (nextTurnIndex == 2
+            && request.resource.data.phase == 'rebuttal'
+            && request.resource.data.activeTurn == 'rebuttalA'
+            && request.resource.data.activeUserId == resource.data.participantIds[0])
+          || (nextTurnIndex == 3
+            && request.resource.data.phase == 'rebuttal'
+            && request.resource.data.activeTurn == 'rebuttalB'
+            && request.resource.data.activeUserId == resource.data.participantIds[1])
+        );
+        return member()
+          && resource.data.phase in ['writing', 'rebuttal']
+          && resource.data.turnIndex >= 0
+          && resource.data.turnIndex < 3
+          && currentTurnReady()
+          && request.resource.data.turnIndex == nextTurnIndex
+          && nextTurnIsValid
+          && request.resource.data.phaseStartedAt == request.time
+          && request.resource.data.phaseEndsAt is timestamp
+          && request.resource.data.phaseEndsAt > request.time
+          && request.resource.data.phaseEndsAt <= request.time + duration.value(65, 's')
+          && request.resource.data.submittedUserIds == []
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'phase', 'turnIndex', 'activeTurn', 'activeUserId',
+            'phaseStartedAt', 'phaseEndsAt', 'submittedUserIds'
+          ]);
+      }
+
+      function canAcquireJudgeLock() {
+        return member()
+          && resource.data.phase == 'rebuttal'
+          && resource.data.turnIndex == 3
+          && resource.data.activeTurn == 'rebuttalB'
+          && currentTurnReady()
+          && request.resource.data.phase == 'judging'
+          && request.resource.data.judgeLockOwner == request.auth.uid
+          && request.resource.data.judgeLockToken is string
+          && request.resource.data.judgeLockToken.size() > 0
+          && request.resource.data.judgeLockAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'phase', 'judgeLockOwner', 'judgeLockToken', 'judgeLockAt'
+          ]);
+      }
+
+      function canTakeOverJudgeLock() {
+        return member()
+          && resource.data.phase == 'judging'
+          && (
+            resource.data.judgeLockOwner == ''
+            || resource.data.judgeLockAt < request.time - duration.value(2, 'm')
+          )
+          && request.resource.data.phase == 'judging'
+          && request.resource.data.judgeLockOwner == request.auth.uid
+          && request.resource.data.judgeLockToken is string
+          && request.resource.data.judgeLockToken.size() > 0
+          && request.resource.data.judgeLockAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'judgeLockOwner', 'judgeLockToken', 'judgeLockAt'
+          ]);
+      }
+
+      function canReleaseJudgeLock() {
+        return signedIn()
+          && resource.data.phase == 'judging'
+          && resource.data.judgeLockOwner == request.auth.uid
+          && request.resource.data.judgeLockOwner == ''
+          && request.resource.data.judgeLockToken == ''
+          && request.resource.data.judgeLockAt == timestamp.value(0)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'judgeLockOwner', 'judgeLockToken', 'judgeLockAt'
+          ]);
+      }
+
+      function canFinishJudging() {
+        let verdictPath = /databases/$(database)/documents/rooms/$(roomCode)/verdicts/final;
+        return member()
+          && resource.data.phase == 'judging'
+          && resource.data.judgeLockOwner == request.auth.uid
+          && request.resource.data.phase == 'done'
+          && request.resource.data.finishedAt == request.time
+          && getAfter(verdictPath).data.judgedBy == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase', 'finishedAt']);
+      }
+
+      allow get: if signedIn() && (
+        (resource.data.status == 'open' && resource.data.phase == 'waiting')
+        || request.auth.uid in resource.data.participantIds
+      );
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasAll([
+          'code', 'topic', 'stanceA', 'stanceB', 'hostId', 'participantIds',
+          'submittedUserIds', 'turnIndex', 'activeTurn', 'activeUserId',
+          'status', 'phase', 'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'code', 'topic', 'stanceA', 'stanceB', 'hostId', 'participantIds',
+          'submittedUserIds', 'turnIndex', 'activeTurn', 'activeUserId',
+          'status', 'phase', 'createdAt'
+        ])
+        && request.resource.data.code == roomCode
+        && request.resource.data.topic is string
+        && request.resource.data.topic.size() > 0
+        && request.resource.data.topic.size() <= 60
+        && request.resource.data.stanceA is string
+        && request.resource.data.stanceA.size() > 0
+        && request.resource.data.stanceA.size() <= 30
+        && request.resource.data.stanceB is string
+        && request.resource.data.stanceB.size() > 0
+        && request.resource.data.stanceB.size() <= 30
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.participantIds == [request.auth.uid]
+        && request.resource.data.submittedUserIds == []
+        && request.resource.data.turnIndex == -1
+        && request.resource.data.activeTurn == 'waiting'
+        && request.resource.data.activeUserId == ''
+        && request.resource.data.status == 'open'
+        && request.resource.data.phase == 'waiting'
+        && request.resource.data.createdAt == request.time;
+      allow update: if canJoin()
+        || canCloseWhileWaiting()
+        || canLeaveWhileWaiting()
+        || canStartTrial()
+        || canSubmit()
+        || canAdvanceTurn()
+        || canAcquireJudgeLock()
+        || canTakeOverJudgeLock()
+        || canReleaseJudgeLock()
+        || canFinishJudging();
+      allow delete: if false;
+
+      match /participants/{userId} {
+        allow read: if isMember(roomCode);
+        allow create: if signedIn()
+          && userId == request.auth.uid
+          && request.resource.data.keys().hasAll(['nickname', 'side', 'joinedAt'])
+          && request.resource.data.keys().hasOnly(['nickname', 'side', 'joinedAt'])
+          && request.resource.data.nickname is string
+          && request.resource.data.nickname.size() > 0
+          && request.resource.data.nickname.size() <= 12
+          && request.resource.data.joinedAt == request.time
+          && (
+            (
+              getAfter(roomPath(roomCode)).data.hostId == request.auth.uid
+              && getAfter(roomPath(roomCode)).data.participantIds == [request.auth.uid]
+              && request.resource.data.side == 'A'
+            )
+            || (
+              exists(roomPath(roomCode))
+              && roomData(roomCode).status == 'open'
+              && roomData(roomCode).phase == 'waiting'
+              && !(request.auth.uid in roomData(roomCode).participantIds)
+              && getAfter(roomPath(roomCode)).data.participantIds.size() == 2
+              && request.auth.uid in getAfter(roomPath(roomCode)).data.participantIds
+              && request.resource.data.side == 'B'
+            )
+          );
+        allow update: if isMember(roomCode)
+          && userId == request.auth.uid
+          && request.resource.data.leftAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['leftAt']);
+        allow delete: if isMember(roomCode)
+          && userId == request.auth.uid
+          && roomData(roomCode).phase == 'waiting'
+          && roomData(roomCode).hostId != request.auth.uid;
+      }
+
+      match /messages/{messageId} {
+        allow read: if isMember(roomCode)
+          && roomData(roomCode).phase == 'waiting'
+          && roomData(roomCode).status == 'open';
+        allow create: if isMember(roomCode)
+          && roomData(roomCode).status == 'open'
+          && roomData(roomCode).phase == 'waiting'
+          && request.resource.data.keys().hasAll(['userId', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['userId', 'text', 'createdAt'])
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 200
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      match /submissions/{userId} {
+        allow read, write: if false;
+
+        match /turns/{turnName} {
+          allow get: if isMember(roomCode)
+            && (
+              roomData(roomCode).phase == 'done'
+              || (
+                roomData(roomCode).phase == 'judging'
+                && roomData(roomCode).judgeLockOwner == request.auth.uid
+              )
+            );
+          allow list: if false;
+          allow create: if isMember(roomCode)
+            && userId == request.auth.uid
+            && roomData(roomCode).phase in ['writing', 'rebuttal']
+            && roomData(roomCode).activeUserId == request.auth.uid
+            && roomData(roomCode).activeTurn == turnName
+            && roomData(roomCode).phaseEndsAt > request.time
+            && getAfter(roomPath(roomCode)).data.submittedUserIds == [request.auth.uid]
+            && request.resource.data.keys().hasAll([
+              'userId', 'turn', 'turnIndex', 'text', 'submittedAt'
+            ])
+            && request.resource.data.keys().hasOnly([
+              'userId', 'turn', 'turnIndex', 'text', 'submittedAt'
+            ])
+            && request.resource.data.userId == request.auth.uid
+            && request.resource.data.turn == turnName
+            && request.resource.data.turnIndex == roomData(roomCode).turnIndex
+            && request.resource.data.text is string
+            && request.resource.data.text.size() <= 500
+            && request.resource.data.submittedAt == request.time;
+          allow update, delete: if false;
+        }
+      }
+
+      match /verdicts/{verdictId} {
+        allow get: if isMember(roomCode)
+          && (
+            roomData(roomCode).phase == 'done'
+            || (
+              verdictId == 'final'
+              && roomData(roomCode).phase == 'judging'
+              && roomData(roomCode).judgeLockOwner == request.auth.uid
+            )
+          );
+        allow list: if false;
+        allow create: if isMember(roomCode)
+          && verdictId == 'final'
+          && roomData(roomCode).phase == 'judging'
+          && roomData(roomCode).judgeLockOwner == request.auth.uid
+          && getAfter(roomPath(roomCode)).data.phase == 'done'
+          && request.resource.data.keys().hasAll([
+            'scores', 'winner', 'reason', 'compromise', 'judgedBy', 'judgedAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'scores', 'winner', 'reason', 'compromise', 'judgedBy', 'judgedAt'
+          ])
+          && request.resource.data.scores is map
+          && request.resource.data.scores.keys().hasAll(['A', 'B'])
+          && request.resource.data.scores.keys().hasOnly(['A', 'B'])
+          && validScore(request.resource.data.scores.A, 30, 25, 25, 20)
+          && validScore(request.resource.data.scores.B, 30, 25, 25, 20)
+          && request.resource.data.winner in ['A', 'B', 'draw']
+          && request.resource.data.reason is string
+          && request.resource.data.reason.size() > 0
+          && request.resource.data.reason.size() <= 1800
+          && request.resource.data.compromise is string
+          && request.resource.data.compromise.size() > 0
+          && request.resource.data.compromise.size() <= 700
+          && request.resource.data.judgedBy == request.auth.uid
+          && request.resource.data.judgedAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}

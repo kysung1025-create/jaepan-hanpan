@@ -6,10 +6,10 @@ import '../core/limits.dart';
 import 'court_state.dart';
 
 /// 내 주장을 서버에 제출한다. 빈 문자열은 "미제출"을 뜻한다.
-typedef SubmitArgument = Future<void> Function(String text);
+typedef SubmitArgument = Future<void> Function(int turnIndex, String text);
 
-/// 서버(Cloud Function)에 다음 단계로 넘겨 달라고 요청한다.
-/// 서버는 `phaseEndsAt` 또는 양측 제출 여부를 검증한 뒤 전환한다.
+/// FirebaseRoomService에 다음 단계로 넘겨 달라고 요청한다.
+/// 재판 상태는 Firestore에서 양측 기기에 실시간 반영된다.
 typedef RequestAdvance = Future<void> Function();
 
 /// 재판 진행 로직. UI·Firebase와 분리되어 있어 단위 테스트할 수 있다.
@@ -18,6 +18,8 @@ typedef RequestAdvance = Future<void> Function();
 /// - 시간은 서버 시각 기준: [serverOffset]을 더한 [clock]으로 남은 시간을 계산한다.
 /// - 마감되면 작성 중인 내용을 자동 제출하고 단계 전환을 요청한다.
 class CourtController extends ChangeNotifier {
+  static const _inactiveAdvanceGrace = Duration(seconds: 5);
+
   CourtController({
     required this._submit,
     required this._requestAdvance,
@@ -59,25 +61,40 @@ class CourtController extends ChangeNotifier {
   /// 서버(Firestore)에서 받은 방 상태를 반영한다.
   void syncFromServer({
     required CourtPhase phase,
+    int? turnIndex,
+    bool? isMyTurn,
     DateTime? phaseEndsAt,
     Duration? total,
     bool? mySubmitted,
+    bool? turnSubmitted,
     bool? opponentSubmitted,
   }) {
     final phaseChanged = phase != _state.phase;
-    final enteringWriting = phaseChanged && phase == CourtPhase.writing;
+    final nextTurnIndex = turnIndex ?? _state.turnIndex;
+    final turnChanged = nextTurnIndex != _state.turnIndex;
+    final newTimedTurn =
+        (phaseChanged || turnChanged) &&
+        (phase == CourtPhase.writing || phase == CourtPhase.rebuttal);
+    if (phaseChanged || turnChanged) _nextAdvanceAttempt = null;
     _emit(
       _state.copyWith(
         phase: phase,
+        turnIndex: nextTurnIndex,
+        isMyTurn: isMyTurn ?? (turnIndex == null),
         phaseEndsAt: phaseEndsAt,
-        total: total ?? (enteringWriting ? Limits.writingDuration : null),
-        submitted: (mySubmitted ?? false) || _state.submitted,
-        opponentSubmitted: opponentSubmitted,
+        total: total ?? (newTimedTurn ? Limits.writingDuration : null),
+        draft: turnChanged ? '' : null,
+        submitted: mySubmitted ??
+            ((phaseChanged || turnChanged) ? false : _state.submitted),
+        turnSubmitted: turnSubmitted ??
+            ((mySubmitted ?? false) || (opponentSubmitted ?? false)),
+        opponentSubmitted: opponentSubmitted ??
+            ((phaseChanged || turnChanged) ? false : _state.opponentSubmitted),
         error: phaseChanged ? null : _state.error,
       ),
     );
 
-    if (phase == CourtPhase.writing) {
+    if (phase == CourtPhase.writing || phase == CourtPhase.rebuttal) {
       _startTicker();
       tick();
     } else {
@@ -92,25 +109,34 @@ class CourtController extends ChangeNotifier {
         ? text.substring(0, Limits.argumentMax)
         : text;
     if (trimmed == _state.draft) return;
-    _emit(_state.copyWith(draft: trimmed));
+    // Keep IME composition stable: the input field reads its live text from its
+    // controller, so draft updates do not need to rebuild the whole court page.
+    _state = _state.copyWith(draft: trimmed);
   }
 
   /// 주장을 제출한다. 이미 제출했거나 제출 중이면 false (중복 제출 방지).
   Future<bool> submit() async {
-    if (_state.phase != CourtPhase.writing ||
-        _state.submitted ||
-        _state.submitting) {
-      return false;
-    }
+    if (!_state.canEdit) return false;
     _emit(_state.copyWith(submitting: true, error: null));
     try {
-      await _submit(_state.draft.trim());
-      _emit(_state.copyWith(submitting: false, submitted: true));
+      await _submit(_state.turnIndex, _state.draft.trim());
+      _emit(
+        _state.copyWith(
+          submitting: false,
+          submitted: true,
+          turnSubmitted: true,
+        ),
+      );
       _maybeRequestAdvance();
       return true;
-    } catch (_) {
+    } catch (error) {
+      debugPrint('[CourtController] submit failed: $error');
+      debugPrintStack(label: '[CourtController] submit stack trace');
       _emit(
-        _state.copyWith(submitting: false, error: '제출에 실패했어요. 다시 시도해 주세요.'),
+        _state.copyWith(
+          submitting: false,
+          error: '제출에 실패했어요. 다시 시도해 주세요.${_debugFailureDetails(error)}',
+        ),
       );
       return false;
     }
@@ -118,7 +144,7 @@ class CourtController extends ChangeNotifier {
 
   /// 남은 시간을 갱신하고, 마감이면 자동 제출·단계 전환을 요청한다.
   void tick() {
-    if (_state.phase != CourtPhase.writing) return;
+    if (!_state.isTimedTurn) return;
     final endsAt = _state.phaseEndsAt;
     if (endsAt == null) return;
 
@@ -128,20 +154,30 @@ class CourtController extends ChangeNotifier {
       _emit(_state.copyWith(remaining: remaining));
     }
 
-    if (remaining == Duration.zero && !_state.submitted && !_state.submitting) {
-      // 시간 초과: 작성 중인 내용 그대로 자동 제출 (빈 글이면 미제출)
+    if (remaining == Duration.zero &&
+        _state.isMyTurn &&
+        !_state.submitted &&
+        !_state.submitting) {
+      // 시간 초과: 현재 차례의 작성 내용을 자동 제출한다.
       submit();
       return;
     }
     _maybeRequestAdvance();
   }
 
-  /// 마감됐거나 양측이 모두 제출했으면 서버에 단계 전환을 요청한다.
+  /// 현재 차례가 제출됐거나 시간이 끝났으면 서버에 다음 순서를 요청한다.
   void _maybeRequestAdvance() {
-    if (_state.phase != CourtPhase.writing || _advanceInFlight) return;
-    final bothDone = _state.submitted && _state.opponentSubmitted;
-    final timeUp = _state.remaining == Duration.zero && _state.submitted;
-    if (!bothDone && !timeUp) return;
+    if (!_state.isTimedTurn || _advanceInFlight) return;
+    final submittedByActivePlayer = _state.isMyTurn && _state.turnSubmitted;
+    final deadline = _state.phaseEndsAt;
+    // The inactive device is a fallback only after the active device has had
+    // time to submit at timeout and advance the room itself.
+    final inactiveTimeoutFallback =
+        !_state.isMyTurn &&
+        _state.timeUp &&
+        deadline != null &&
+        !_now.isBefore(deadline.add(_inactiveAdvanceGrace));
+    if (!submittedByActivePlayer && !inactiveTimeoutFallback) return;
 
     final now = _clock();
     if (_nextAdvanceAttempt != null && now.isBefore(_nextAdvanceAttempt!)) {
@@ -155,12 +191,39 @@ class CourtController extends ChangeNotifier {
             // 혹시 반영이 늦어지면 잠시 뒤 다시 요청한다.
             _nextAdvanceAttempt = _clock().add(advanceRetryDelay);
           },
-          onError: (Object _) {
+          onError: (Object error, StackTrace stackTrace) {
+            debugPrint(
+              '[CourtController] requestAdvance failed: '
+              'phase=${_state.phase.name}, turn=${_state.turnIndex}, '
+              'isMyTurn=${_state.isMyTurn}, '
+              'turnSubmitted=${_state.turnSubmitted}, '
+              'timeUp=${_state.timeUp}, error=$error',
+            );
+            debugPrintStack(
+              label: '[CourtController] requestAdvance stack trace',
+              stackTrace: stackTrace,
+            );
             _nextAdvanceAttempt = _clock().add(advanceRetryDelay);
-            _emit(_state.copyWith(error: '재판장을 부르는 중 문제가 생겼어요. 다시 시도하고 있어요.'));
+            final failureMessage = error.toString().contains('permission-denied')
+                ? 'Firebase가 차례 전환을 거부했어요. 터미널의 FirebaseRoomService 로그를 확인해 주세요.'
+                : '재판장을 부르는 중 문제가 생겼어요. 다시 시도하고 있어요.';
+            _emit(
+              _state.copyWith(
+                error: '$failureMessage${_debugFailureDetails(error)}',
+              ),
+            );
           },
         )
         .whenComplete(() => _advanceInFlight = false);
+  }
+
+  String _debugFailureDetails(Object error) {
+    if (!kDebugMode) return '';
+    final details = error.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    final summary = details.length > 220
+        ? '${details.substring(0, 220)}…'
+        : details;
+    return '\n[디버그 오류] ${error.runtimeType}: $summary';
   }
 
   void _startTicker() {

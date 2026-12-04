@@ -1,4 +1,4 @@
-// 1~2단계용 더미 데이터. 3단계(Firebase 연결)에서 Repository로 교체하고 삭제한다.
+// Firebase 연결 없이 화면을 미리 볼 때 쓰는 예시 데이터.
 import 'dart:async';
 import 'dart:math';
 
@@ -43,9 +43,9 @@ abstract final class Dummy {
   );
 }
 
-/// 2단계용 가짜 재판 서버. 5단계에서 Firestore + Cloud Functions로 교체한다.
+/// Firebase 연결 없이 재판 화면을 미리 볼 때 쓰는 가짜 재판 흐름.
 ///
-/// 시작하면 writing(1분) → 상대가 8초 뒤 제출 → 전환 요청 시 judging → 2초 뒤 done.
+/// 네 차례의 1분 작성 단계를 거쳐 판결 화면을 미리 보여준다.
 class DummyCourtServer {
   DummyCourtServer({required this.onChange});
 
@@ -57,23 +57,37 @@ class DummyCourtServer {
     _set(
       DummyCourtSnapshot(
         phase: CourtPhase.writing,
+        turnIndex: 0,
+        isMyTurn: true,
         phaseEndsAt: DateTime.now().add(Limits.writingDuration),
       ),
     );
-    _timers.add(
-      Timer(const Duration(seconds: 8), () {
-        _set(_snap.copyWith(opponentSubmitted: true));
-      }),
-    );
   }
 
-  Future<void> submit(String text) async {
+  Future<void> submit(int turnIndex, String text) async {
     await Future<void>.delayed(const Duration(milliseconds: 300));
+    _set(_snap.copyWith(turnSubmitted: true));
   }
 
   Future<void> advance() async {
     await Future<void>.delayed(const Duration(milliseconds: 300));
-    if (_snap.phase != CourtPhase.writing) return;
+    if (_snap.phase != CourtPhase.writing &&
+        _snap.phase != CourtPhase.rebuttal) {
+      return;
+    }
+    if (_snap.turnIndex < 3) {
+      final next = _snap.turnIndex + 1;
+      _set(
+        _snap.copyWith(
+          phase: next < 2 ? CourtPhase.writing : CourtPhase.rebuttal,
+          turnIndex: next,
+          isMyTurn: true,
+          turnSubmitted: false,
+          phaseEndsAt: DateTime.now().add(Limits.writingDuration),
+        ),
+      );
+      return;
+    }
     _set(_snap.copyWith(phase: CourtPhase.judging));
     _timers.add(
       Timer(const Duration(seconds: 2), () {
@@ -97,18 +111,34 @@ class DummyCourtServer {
 class DummyCourtSnapshot {
   const DummyCourtSnapshot({
     required this.phase,
+    this.turnIndex = -1,
+    this.isMyTurn = false,
     this.phaseEndsAt,
+    this.turnSubmitted = false,
     this.opponentSubmitted = false,
   });
 
   final CourtPhase phase;
+  final int turnIndex;
+  final bool isMyTurn;
   final DateTime? phaseEndsAt;
+  final bool turnSubmitted;
   final bool opponentSubmitted;
 
-  DummyCourtSnapshot copyWith({CourtPhase? phase, bool? opponentSubmitted}) =>
+  DummyCourtSnapshot copyWith({
+    CourtPhase? phase,
+    int? turnIndex,
+    bool? isMyTurn,
+    DateTime? phaseEndsAt,
+    bool? turnSubmitted,
+    bool? opponentSubmitted,
+  }) =>
       DummyCourtSnapshot(
         phase: phase ?? this.phase,
-        phaseEndsAt: phaseEndsAt,
+        turnIndex: turnIndex ?? this.turnIndex,
+        isMyTurn: isMyTurn ?? this.isMyTurn,
+        phaseEndsAt: phaseEndsAt ?? this.phaseEndsAt,
+        turnSubmitted: turnSubmitted ?? this.turnSubmitted,
         opponentSubmitted: opponentSubmitted ?? this.opponentSubmitted,
       );
 }

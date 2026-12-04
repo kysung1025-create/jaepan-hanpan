@@ -1,4 +1,4 @@
-/// 비용·남용 방지를 위한 공통 제한값. 서버(Cloud Functions, Rules)와 값을 맞춘다.
+/// 앱 입력과 Firestore Rules에서 함께 사용하는 제한값.
 abstract final class Limits {
   static const roomCodeLength = 6;
   static const nicknameMax = 12;

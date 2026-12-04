@@ -8,14 +8,16 @@ import 'package:jaepan_hanpan/court/court_state.dart';
 /// 테스트용 가짜 서버.
 class FakeServer {
   final submissions = <String>[];
+  final submittedTurns = <int>[];
   int advanceCalls = 0;
   bool failSubmit = false;
   bool failAdvance = false;
   Completer<void>? submitGate;
 
-  Future<void> submit(String text) async {
+  Future<void> submit(int turnIndex, String text) async {
     if (submitGate != null) await submitGate!.future;
     if (failSubmit) throw Exception('network');
+    submittedTurns.add(turnIndex);
     submissions.add(text);
   }
 
@@ -46,6 +48,8 @@ void main() {
 
   void startWriting() => c.syncFromServer(
     phase: CourtPhase.writing,
+    turnIndex: 0,
+    isMyTurn: true,
     phaseEndsAt: start.add(Limits.writingDuration),
   );
 
@@ -102,6 +106,7 @@ void main() {
       c.updateDraft('  바삭함이 생명입니다  ');
       expect(await c.submit(), isTrue);
       expect(server.submissions, ['바삭함이 생명입니다']);
+      expect(server.submittedTurns, [0]);
       expect(c.state.submitted, isTrue);
       expect(c.state.canEdit, isFalse);
     });
@@ -215,34 +220,47 @@ void main() {
     });
   });
 
-  group('양측 제출', () {
-    test('마감 전이라도 양측이 모두 제출하면 바로 단계 전환을 요청한다', () async {
+  group('순차 진행', () {
+    test('현재 차례 제출 즉시 다음 순서를 요청한다', () async {
       startWriting();
       c.updateDraft('내 주장');
       await c.submit();
       await settle();
-      expect(server.advanceCalls, 0, reason: '상대는 아직 작성 중');
-
-      c.syncFromServer(
-        phase: CourtPhase.writing,
-        phaseEndsAt: start.add(Limits.writingDuration),
-        opponentSubmitted: true,
-      );
-      await settle();
       expect(server.advanceCalls, 1);
+      expect(server.submittedTurns, [0]);
     });
 
-    test('상대가 먼저 제출해도 내가 제출하면 단계 전환을 요청한다', () async {
+    test('상대 차례에는 입력이 막히고 마감 후 대기 시간이 지나면 전환을 요청한다', () async {
       c.syncFromServer(
         phase: CourtPhase.writing,
+        turnIndex: 1,
+        isMyTurn: false,
         phaseEndsAt: start.add(Limits.writingDuration),
-        opponentSubmitted: true,
       );
-      expect(c.state.opponentSubmitted, isTrue);
-      c.updateDraft('내 주장');
-      await c.submit();
+      expect(c.state.canEdit, isFalse);
+      now = start.add(Limits.writingDuration);
+      c.tick();
+      await settle();
+      expect(server.advanceCalls, 0, reason: '현재 차례 기기의 제출 처리를 기다린다');
+
+      now = now.add(const Duration(seconds: 5));
+      c.tick();
       await settle();
       expect(server.advanceCalls, 1);
+      expect(server.submissions, isEmpty);
+    });
+
+    test('상대가 먼저 제출해도 마감 전에는 중복 전환을 요청하지 않는다', () async {
+      c.syncFromServer(
+        phase: CourtPhase.writing,
+        turnIndex: 0,
+        isMyTurn: false,
+        turnSubmitted: true,
+        phaseEndsAt: start.add(Limits.writingDuration),
+      );
+      c.tick();
+      await settle();
+      expect(server.advanceCalls, 0);
     });
   });
 }
