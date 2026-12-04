@@ -17,4 +17,12 @@ class RoomInfo {
   final String hostId;
 
   String stanceOf(Side side) => side == Side.a ? stanceA : stanceB;
+
+  factory RoomInfo.fromMap(Map<String, dynamic> map) => RoomInfo(
+    code: map['code'] as String,
+    topic: map['topic'] as String,
+    stanceA: map['stanceA'] as String,
+    stanceB: map['stanceB'] as String,
+    hostId: map['hostId'] as String,
+  );
 }

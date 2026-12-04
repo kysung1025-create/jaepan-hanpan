@@ -4,11 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/limits.dart';
-import '../dev/dummy.dart';
+import '../court/court_state.dart';
 import '../models/chat_message.dart';
 import '../models/participant.dart';
 import '../models/room_session.dart';
 import '../models/side.dart';
+import '../services/firebase_room_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/court_art.dart';
 import '../widgets/state_views.dart';
@@ -28,31 +29,51 @@ class WaitingRoomPage extends StatefulWidget {
 class _WaitingRoomPageState extends State<WaitingRoomPage> {
   final _chatInput = TextEditingController();
   final _chatScroll = ScrollController();
-  final List<ChatMessage> _messages = [];
-  late final List<Participant> _participants;
-  Timer? _dummyJoin;
+  final _rooms = FirebaseRoomService();
+  List<ChatMessage> _messages = [];
+  List<Participant> _participants = [];
+  StreamSubscription<List<ChatMessage>>? _messagesSubscription;
+  StreamSubscription<List<Participant>>? _participantsSubscription;
+  StreamSubscription<RoomSnapshot>? _roomSubscription;
+  String? _roomError;
+  bool _starting = false;
+  bool _navigated = false;
 
   RoomSession get s => widget.session;
 
   @override
   void initState() {
     super.initState();
-    // TODO(3단계): RoomService.watchParticipants 스트림으로 교체.
-    _participants = [
-      Participant(userId: s.myUserId, nickname: s.myNickname, side: s.mySide),
-      if (!s.isHost) Dummy.opponent(s.mySide.opposite),
-    ];
-    if (s.isHost) {
-      _dummyJoin = Timer(const Duration(seconds: 2), () {
-        setState(() => _participants.add(Dummy.opponent(s.mySide.opposite)));
+    _participantsSubscription = _rooms.watchParticipants(s.room.code).listen((
+      participants,
+    ) {
+      if (mounted) setState(() => _participants = participants);
+    }, onError: (Object _) => _showStreamError());
+    _messagesSubscription = _rooms.watchMessages(s.room.code).listen((
+      messages,
+    ) {
+      if (!mounted) return;
+      setState(() => _messages = messages);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_chatScroll.hasClients) {
+          _chatScroll.animateTo(
+            _chatScroll.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+          );
+        }
       });
-    }
-    _chatInput.addListener(() => setState(() {}));
+    }, onError: (Object _) => _showStreamError());
+    _roomSubscription = _rooms
+        .watchRoom(s.room.code)
+        .listen(_onRoomChanged, onError: (Object _) => _showStreamError());
   }
 
   @override
   void dispose() {
-    _dummyJoin?.cancel();
+    _messagesSubscription?.cancel();
+    _participantsSubscription?.cancel();
+    _roomSubscription?.cancel();
     _chatInput.dispose();
     _chatScroll.dispose();
     super.dispose();
@@ -63,45 +84,66 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
 
   bool get _full => _participants.length == 2;
 
-  void _send() {
-    final text = _chatInput.text.trim();
-    if (text.isEmpty) return;
-    // TODO(4단계): ChatRepository.send 로 교체.
-    setState(() {
-      _messages.add(
-        ChatMessage(
-          id: '${_messages.length}',
-          userId: s.myUserId,
-          text: text,
-          createdAt: DateTime.now(),
-        ),
-      );
-    });
-    _chatInput.clear();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_chatScroll.hasClients) {
-        _chatScroll.animateTo(
-          _chatScroll.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-        );
-      }
-    });
+  void _showStreamError() {
+    if (!mounted) return;
+    setState(() => _roomError = '방 정보를 불러오지 못했어요. 네트워크를 확인해 주세요.');
   }
 
-  void _leave() {
-    // TODO(3단계): RoomService.leaveRoom 으로 참가자 정보 정리.
+  void _onRoomChanged(RoomSnapshot snapshot) {
+    if (!mounted) return;
+    if (snapshot.status == 'closed') {
+      setState(() => _roomError = '방장이 방을 닫았어요. 다른 방을 만들어 주세요.');
+      return;
+    }
+    if (snapshot.phase != CourtPhase.waiting && !_navigated) {
+      _navigated = true;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => CourtSessionPage(session: s)),
+      );
+    }
+  }
+
+  Future<void> _send() async {
+    final text = _chatInput.text.trim();
+    if (text.isEmpty) return;
+    try {
+      await _rooms.sendMessage(s.room.code, text);
+      _chatInput.clear();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('메시지를 보내지 못했어요. 다시 시도해 주세요.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _leave() async {
+    try {
+      await _rooms.leaveRoom(s.room.code);
+    } catch (_) {
+      // The user can still leave the local screen during a network outage.
+    }
+    if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const CodeEntryPage()),
       (_) => false,
     );
   }
 
-  void _start() {
-    // TODO(5단계): startTrial Cloud Function 호출 후 phase 변화를 보고 이동.
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => CourtSessionPage(session: s)),
-    );
+  Future<void> _start() async {
+    setState(() => _starting = true);
+    try {
+      await _rooms.startTrial(s.room.code);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('재판을 시작하지 못했어요. 참가자를 확인해 주세요.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
   }
 
   @override
@@ -136,6 +178,14 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                 ),
                 const SizedBox(height: AppTokens.sm),
                 _TopicBanner(session: s),
+                if (_roomError != null) ...[
+                  const SizedBox(height: AppTokens.xs),
+                  Text(
+                    _roomError!,
+                    style: text.bodySmall?.copyWith(color: tokens.danger),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
                 const SizedBox(height: AppTokens.md),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -231,9 +281,12 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                   ),
                 ),
                 const SizedBox(width: AppTokens.sm),
-                IconButton.filled(
-                  onPressed: _chatInput.text.trim().isEmpty ? null : _send,
-                  icon: const Icon(Icons.send_rounded),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _chatInput,
+                  builder: (context, value, _) => IconButton.filled(
+                    onPressed: value.text.trim().isEmpty ? null : _send,
+                    icon: const Icon(Icons.send_rounded),
+                  ),
                 ),
               ],
             ),
@@ -270,9 +323,9 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
             Expanded(
               flex: 2,
               child: FilledButton.icon(
-                onPressed: s.isHost && _full ? _start : null,
+                onPressed: s.isHost && _full && !_starting ? _start : null,
                 icon: const Icon(Icons.gavel_rounded),
-                label: const Text('재판 시작'),
+                label: Text(_starting ? '재판 준비 중…' : '재판 시작'),
               ),
             ),
           ],

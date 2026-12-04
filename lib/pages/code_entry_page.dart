@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 import '../core/limits.dart';
-import '../dev/dummy.dart';
-import '../models/room_info.dart';
 import '../models/room_session.dart';
-import '../models/side.dart';
+import '../services/firebase_room_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/court_art.dart';
 import 'waiting_room_page.dart';
@@ -21,15 +20,9 @@ class CodeEntryPage extends StatefulWidget {
 class _CodeEntryPageState extends State<CodeEntryPage> {
   final _nickname = TextEditingController();
   final _code = TextEditingController();
+  final _rooms = FirebaseRoomService();
   bool _busy = false;
   String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _nickname.addListener(_refresh);
-    _code.addListener(_refresh);
-  }
 
   @override
   void dispose() {
@@ -38,28 +31,23 @@ class _CodeEntryPageState extends State<CodeEntryPage> {
     super.dispose();
   }
 
-  void _refresh() => setState(() => _error = null);
-
   bool get _hasNickname => _nickname.text.trim().isNotEmpty;
   bool get _canJoin =>
       _hasNickname && _code.text.trim().length == Limits.roomCodeLength;
 
   Future<void> _join() async {
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
-      // TODO(3단계): RoomService.joinRoom 으로 교체. 없는 방·꽉 찬 방 오류 처리.
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-      final room = Dummy.joinedRoom(_code.text.trim().toUpperCase());
-      _enter(
-        RoomSession(
-          room: room,
-          myUserId: Dummy.myUserId,
-          myNickname: _nickname.text.trim(),
-          mySide: Side.b,
-        ),
+      final session = await _rooms.joinRoom(
+        code: _code.text,
+        nickname: _nickname.text.trim(),
       );
+      _enter(session);
     } catch (e) {
-      setState(() => _error = '방에 들어가지 못했어요. 코드를 확인해 주세요.');
+      setState(() => _error = _messageFor(e, '방에 들어가지 못했어요. 코드를 확인해 주세요.'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -74,27 +62,20 @@ class _CodeEntryPageState extends State<CodeEntryPage> {
       builder: (_) => const _CreateRoomSheet(),
     );
     if (form == null || !mounted) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
-      // TODO(3단계): RoomService.createRoom 으로 교체.
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-      final room = RoomInfo(
-        code: Dummy.newRoomCode(),
+      final session = await _rooms.createRoom(
+        nickname: _nickname.text.trim(),
         topic: form.topic,
         stanceA: form.stanceA,
         stanceB: form.stanceB,
-        hostId: Dummy.myUserId,
       );
-      _enter(
-        RoomSession(
-          room: room,
-          myUserId: Dummy.myUserId,
-          myNickname: _nickname.text.trim(),
-          mySide: Side.a,
-        ),
-      );
+      _enter(session);
     } catch (e) {
-      setState(() => _error = '방을 만들지 못했어요. 잠시 후 다시 시도해 주세요.');
+      setState(() => _error = _messageFor(e, '방을 만들지 못했어요. 잠시 후 다시 시도해 주세요.'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -105,6 +86,20 @@ class _CodeEntryPageState extends State<CodeEntryPage> {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => WaitingRoomPage(session: session)),
     );
+  }
+
+  String _messageFor(Object error, String fallback) {
+    if (error is FirebaseException) {
+      return switch (error.code) {
+        'not-found' => '해당 방을 찾을 수 없어요. 방 코드를 확인해 주세요.',
+        'resource-exhausted' => '방이 가득 찼거나 잠시 요청이 많아요.',
+        'failed-precondition' => error.message ?? '현재 입장할 수 없는 방이에요.',
+        'permission-denied' => '이 방에 참여할 수 없어요.',
+        _ => error.message ?? fallback,
+      };
+    }
+    if (error is StateError) return error.message.toString();
+    return fallback;
   }
 
   @override
@@ -164,10 +159,7 @@ class _CodeEntryPageState extends State<CodeEntryPage> {
                     enabled: !_busy,
                     maxLength: Limits.roomCodeLength,
                     textCapitalization: TextCapitalization.characters,
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9]')),
-                      _UpperCaseFormatter(),
-                    ],
+                    inputFormatters: [_RoomCodeFormatter()],
                     style: const TextStyle(
                       fontFamily: AppFonts.display,
                       fontSize: 26,
@@ -192,45 +184,53 @@ class _CodeEntryPageState extends State<CodeEntryPage> {
                     const SizedBox(height: AppTokens.sm),
                   ],
                   const SizedBox(height: AppTokens.sm),
-                  FilledButton(
-                    onPressed: _canJoin && !_busy ? _join : null,
-                    child: _busy
-                        ? const SizedBox.square(
-                            dimension: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Text('참여하기'),
-                  ),
-                  const SizedBox(height: AppTokens.md),
-                  Row(
-                    children: [
-                      const Expanded(child: Divider()),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppTokens.sm,
+                  AnimatedBuilder(
+                    animation: Listenable.merge([_nickname, _code]),
+                    builder: (context, _) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        FilledButton(
+                          onPressed: _canJoin && !_busy ? _join : null,
+                          child: _busy
+                              ? const SizedBox.square(
+                                  dimension: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Text('참여하기'),
                         ),
-                        child: Text('또는', style: text.bodySmall),
-                      ),
-                      const Expanded(child: Divider()),
-                    ],
-                  ),
-                  const SizedBox(height: AppTokens.md),
-                  OutlinedButton.icon(
-                    onPressed: _hasNickname && !_busy ? _create : null,
-                    icon: const Icon(Icons.gavel_rounded),
-                    label: const Text('방 만들기'),
-                  ),
-                  if (!_hasNickname) ...[
-                    const SizedBox(height: AppTokens.sm),
-                    Text(
-                      '닉네임을 먼저 입력해 주세요.',
-                      style: text.bodySmall,
-                      textAlign: TextAlign.center,
+                        const SizedBox(height: AppTokens.md),
+                        Row(
+                          children: [
+                            const Expanded(child: Divider()),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppTokens.sm,
+                              ),
+                              child: Text('또는', style: text.bodySmall),
+                            ),
+                            const Expanded(child: Divider()),
+                          ],
+                        ),
+                        const SizedBox(height: AppTokens.md),
+                        OutlinedButton.icon(
+                          onPressed: _hasNickname && !_busy ? _create : null,
+                          icon: const Icon(Icons.gavel_rounded),
+                          label: const Text('방 만들기'),
+                        ),
+                        if (!_hasNickname) ...[
+                          const SizedBox(height: AppTokens.sm),
+                          Text(
+                            '닉네임을 먼저 입력해 주세요.',
+                            style: text.bodySmall,
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ],
                     ),
-                  ],
+                  ),
                 ],
               ),
             ),
@@ -241,12 +241,30 @@ class _CodeEntryPageState extends State<CodeEntryPage> {
   }
 }
 
-class _UpperCaseFormatter extends TextInputFormatter {
+class _RoomCodeFormatter extends TextInputFormatter {
+  static final _invalidCharacters = RegExp(r'[^a-zA-Z0-9]');
+
   @override
   TextEditingValue formatEditUpdate(
     TextEditingValue oldValue,
     TextEditingValue newValue,
-  ) => newValue.copyWith(text: newValue.text.toUpperCase());
+  ) {
+    if (!newValue.composing.isCollapsed) return newValue;
+
+    final normalized = newValue.text
+        .replaceAll(_invalidCharacters, '')
+        .toUpperCase();
+    if (normalized == newValue.text) return newValue;
+
+    final selectionOffset = newValue.selection.extentOffset
+        .clamp(0, normalized.length)
+        .toInt();
+    return newValue.copyWith(
+      text: normalized,
+      selection: TextSelection.collapsed(offset: selectionOffset),
+      composing: TextRange.empty,
+    );
+  }
 }
 
 class _NewRoomForm {
@@ -266,14 +284,6 @@ class _CreateRoomSheetState extends State<_CreateRoomSheet> {
   final _topic = TextEditingController();
   final _mine = TextEditingController();
   final _theirs = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    for (final c in [_topic, _mine, _theirs]) {
-      c.addListener(() => setState(() {}));
-    }
-  }
 
   @override
   void dispose() {
@@ -332,17 +342,20 @@ class _CreateRoomSheetState extends State<_CreateRoomSheet> {
             ),
           ),
           const SizedBox(height: AppTokens.md),
-          FilledButton(
-            onPressed: _valid
-                ? () => Navigator.of(context).pop(
-                    _NewRoomForm(
-                      _topic.text.trim(),
-                      _mine.text.trim(),
-                      _theirs.text.trim(),
-                    ),
-                  )
-                : null,
-            child: const Text('방 만들기'),
+          AnimatedBuilder(
+            animation: Listenable.merge([_topic, _mine, _theirs]),
+            builder: (context, _) => FilledButton(
+              onPressed: _valid
+                  ? () => Navigator.of(context).pop(
+                      _NewRoomForm(
+                        _topic.text.trim(),
+                        _mine.text.trim(),
+                        _theirs.text.trim(),
+                      ),
+                    )
+                  : null,
+              child: const Text('방 만들기'),
+            ),
           ),
         ],
       ),
