@@ -1,0 +1,17 @@
+{
+  // VS Code에서 F5(실행 및 디버그)로 켤 때도 App Check 디버그 토큰을 넘긴다.
+  // 토큰 파일(.appcheck-local/)은 git에 올라가지 않으니 사람마다 자기 파일을 만든다.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "재판한판 (Chrome)",
+      "request": "launch",
+      "type": "dart",
+      "program": "lib/main.dart",
+      "deviceId": "chrome",
+      "toolArgs": [
+        "--dart-define-from-file=.appcheck-local/web-appcheck.debug.json"
+      ]
+    }
+  ]
+}
