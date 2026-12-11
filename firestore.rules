@@ -309,12 +309,18 @@ service cloud.firestore {
         allow read, write: if false;
 
         match /turns/{turnName} {
+          // 자기 글은 언제나, 상대 글은 그 차례가 끝난 뒤에만 읽을 수 있다.
+          // (판단 중·완료 단계에서는 모든 차례가 끝난 상태다.)
           allow get: if isMember(roomCode)
             && (
-              roomData(roomCode).phase == 'done'
+              userId == request.auth.uid
+              || roomData(roomCode).phase in ['judging', 'done']
               || (
-                roomData(roomCode).phase == 'judging'
-                && roomData(roomCode).judgeLockOwner == request.auth.uid
+                roomData(roomCode).phase in ['writing', 'rebuttal']
+                && (
+                  resource == null
+                  || resource.data.turnIndex < roomData(roomCode).turnIndex
+                )
               )
             );
           allow list: if false;
@@ -361,8 +367,17 @@ service cloud.firestore {
             'scores', 'winner', 'reason', 'compromise', 'judgedBy', 'judgedAt'
           ])
           && request.resource.data.keys().hasOnly([
-            'scores', 'winner', 'reason', 'compromise', 'judgedBy', 'judgedAt'
+            'scores', 'winner', 'reason', 'compromise', 'sentence',
+            'judgedBy', 'judgedAt'
           ])
+          // 판결 주문은 선택 항목: 예전 버전 앱이 저장해도 막히지 않게 한다.
+          && (
+            !('sentence' in request.resource.data)
+            || (
+              request.resource.data.sentence is string
+              && request.resource.data.sentence.size() <= 200
+            )
+          )
           && request.resource.data.scores is map
           && request.resource.data.scores.keys().hasAll(['A', 'B'])
           && request.resource.data.scores.keys().hasOnly(['A', 'B'])

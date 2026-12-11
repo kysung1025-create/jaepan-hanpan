@@ -1,14 +1,17 @@
 import 'dart:async';
 
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/limits.dart';
 import '../court/court_controller.dart';
 import '../court/court_state.dart';
 import '../dev/dummy.dart';
+import '../models/participant.dart';
 import '../models/room_session.dart';
 import '../models/side.dart';
+import '../models/transcript_entry.dart';
 import '../services/firebase_room_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/court_art.dart';
@@ -34,6 +37,11 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
   DummyCourtServer? _previewServer;
   late final CourtController _court;
   StreamSubscription<RoomSnapshot>? _roomSubscription;
+  StreamSubscription<List<Participant>>? _participantsSubscription;
+  final _transcriptScroll = ScrollController();
+  List<Participant> _participants = [];
+  List<TranscriptEntry> _transcript = [];
+  int _transcriptLoadedFor = -1;
   Timer? _judgingRetryTimer;
   bool _navigated = false;
   bool _judgingRequestInFlight = false;
@@ -67,6 +75,11 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
               }
             },
           );
+      _participantsSubscription = _rooms
+          .watchParticipants(s.room.code)
+          .listen((participants) {
+            if (mounted) setState(() => _participants = participants);
+          }, onError: (Object _) {});
     } else {
       // Firebase가 초기화되지 않은 Widget Preview/기존 화면 테스트용.
       _rooms = null;
@@ -92,9 +105,11 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
     _court.removeListener(_onCourtChanged);
     _court.dispose();
     _roomSubscription?.cancel();
+    _participantsSubscription?.cancel();
     _judgingRetryTimer?.cancel();
     _previewServer?.dispose();
     _input.dispose();
+    _transcriptScroll.dispose();
     super.dispose();
   }
 
@@ -127,6 +142,11 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
           opponentId.isNotEmpty &&
           snapshot.submittedUserIds.contains(opponentId),
     );
+    if (snapshot.turnIndex != _transcriptLoadedFor &&
+        snapshot.phase != CourtPhase.waiting) {
+      _transcriptLoadedFor = snapshot.turnIndex;
+      unawaited(_loadTranscript(snapshot.participantIds, snapshot.turnIndex));
+    }
     if (snapshot.phase == CourtPhase.judging && !_judgingRequestInFlight) {
       unawaited(_driveJudging());
       _judgingRetryTimer ??= Timer.periodic(const Duration(seconds: 15), (_) {
@@ -138,6 +158,37 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
     }
     if (_roomError != null && mounted) setState(() => _roomError = null);
   }
+
+  /// 이미 끝난 차례의 변론을 불러온다. 실패해도 재판 진행은 막지 않는다.
+  Future<void> _loadTranscript(List<String> participantIds, int turnIndex) async {
+    try {
+      final entries = await _rooms!.fetchTranscript(
+        s.room.code,
+        participantIds,
+        turnIndex,
+      );
+      if (!mounted || turnIndex != _transcriptLoadedFor) return;
+      setState(() => _transcript = entries);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_transcriptScroll.hasClients) {
+          _transcriptScroll.animateTo(
+            _transcriptScroll.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    } catch (error) {
+      debugPrint('[CourtSessionPage] transcript load failed: $error');
+      // 다음 차례가 바뀔 때 다시 시도한다.
+      if (turnIndex == _transcriptLoadedFor) _transcriptLoadedFor = -1;
+    }
+  }
+
+  /// 참가자 닉네임. 아직 모르면 원고/피고.
+  String _nameOf(Side side) =>
+      _participants.where((p) => p.side == side).firstOrNull?.nickname ??
+      (side == s.mySide ? s.myNickname : side.label);
 
   Future<void> _driveJudging() async {
     if (_judgingRequestInFlight ||
@@ -165,7 +216,9 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
       if (mounted) {
         setState(
           () => _judgingError =
-              '판결 연결에 실패해 다시 시도하고 있어요. Firebase AI 설정과 App Check 토큰을 확인해 주세요.',
+              '판결 연결에 실패해 다시 시도하고 있어요. Firebase AI 설정과 App Check 토큰을 확인해 주세요.'
+              // 개발 중에는 진짜 원인을 화면에서 바로 볼 수 있게 한다.
+              '${kDebugMode ? '\n[디버그 오류] ${error.runtimeType}: ${'$error'.length > 200 ? '$error'.substring(0, 200) : error}' : ''}',
         );
       }
     } finally {
@@ -181,7 +234,11 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => VerdictPage(session: s, verdict: verdict),
+          builder: (_) => VerdictPage(
+            session: s,
+            verdict: verdict,
+            names: {Side.a: _nameOf(Side.a), Side.b: _nameOf(Side.b)},
+          ),
         ),
       );
     } catch (_) {
@@ -300,7 +357,8 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
     final tokens = context.tokens;
     final turnSide = st.turnIndex.isEven ? Side.a : Side.b;
     final isRebuttal = st.turnIndex >= 2;
-    final currentTurn = '${turnSide.label}측 ${isRebuttal ? '반론' : '변론'}';
+    final stage = isRebuttal ? '반론' : '변론';
+    final currentTurn = '${turnSide.label} $stage';
     final color = turnSide.color(context);
     final urgent = st.isMyTurn && st.remainingSeconds <= 10 && !st.submitted;
 
@@ -310,11 +368,11 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
     } else if (urgent) {
       judgeLine = '시간이 얼마 남지 않았어요! 마감되면 자동 제출돼요.';
     } else if (!st.isMyTurn) {
-      judgeLine = '$currentTurn 차례예요. 상대가 제출하거나 1분이 지나면 다음 순서로 넘어갑니다.';
+      judgeLine = '${turnSide.label} ${_nameOf(turnSide)}의 $stage 차례예요. 잠시 기다려 주세요.';
     } else {
       final stance = s.room.stanceOf(s.mySide);
       judgeLine = isRebuttal
-          ? '상대방의 주장에 답하는 반론을 1분 안에 작성해 주세요.'
+          ? '위의 상대 변론을 읽고, 1분 안에 반론해 주세요.'
           : '"$stance" 입장을 1분 안에 변론해 주세요!';
     }
 
@@ -328,23 +386,23 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 재판관석
+          // 재판관석: 판사 + 말풍선
           Row(
             children: [
-              const CourtAvatar.judge(size: 72),
+              const CourtAvatar.judge(size: 56),
               const SizedBox(width: AppTokens.sm),
               Expanded(child: _SpeechBubble(text: judgeLine)),
             ],
           ),
-          const SizedBox(height: AppTokens.md),
-          // A 변론 → B 변론 → A 반론 → B 반론 순서를 표시한다.
+          const SizedBox(height: AppTokens.sm),
+          // 원고 변론 → 피고 변론 → 원고 반론 → 피고 반론
           Row(
             children: List.generate(4, (index) {
               final isCurrent = index == st.turnIndex;
               final isDone = index < st.turnIndex;
-              final sideLabel = index.isEven ? 'A' : 'B';
+              final side = index.isEven ? Side.a : Side.b;
               final stageLabel = index < 2 ? '변론' : '반론';
-              final stepColor = (index.isEven ? Side.a : Side.b).color(context);
+              final stepColor = side.color(context);
               return Expanded(
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
@@ -361,7 +419,7 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
-                      '${isDone ? '✓ ' : ''}$sideLabel $stageLabel',
+                      '${isDone ? '✓ ' : ''}${side.label} $stageLabel',
                       style: text.labelSmall?.copyWith(
                         color: isCurrent ? Colors.white : stepColor,
                         fontWeight: FontWeight.w700,
@@ -373,56 +431,94 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
             }),
           ),
           const SizedBox(height: AppTokens.sm),
-          // 현재 차례의 타이머
+          // 현재 차례: 타이머 + 누구의 차례인지
           Row(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               _TimerDial(
                 seconds: st.remainingSeconds,
                 progress: st.progress,
                 color: urgent ? tokens.danger : color,
+                size: 72,
+              ),
+              const SizedBox(width: AppTokens.md),
+              Expanded(
+                child: Row(
+                  children: [
+                    CourtAvatar.party(turnSide, size: 44, borderColor: color),
+                    const SizedBox(width: AppTokens.sm),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            st.isMyTurn
+                                ? '내 $stage 차례'
+                                : '${_nameOf(turnSide)}의 $stage 차례',
+                            style: text.titleLarge?.copyWith(color: color),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            '${turnSide.label} · "${s.room.stanceOf(turnSide)}"',
+                            style: text.bodySmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
-          const SizedBox(height: AppTokens.md),
-          // 주장 입력창
+          const SizedBox(height: AppTokens.sm),
+          // 지금까지의 변론 기록 (이미 끝난 차례만 보인다)
           Expanded(
-            child: TextField(
-              controller: _input,
-              readOnly: !st.canEdit,
-              onChanged: _court.updateDraft,
-              maxLength: Limits.argumentMax,
-              maxLines: null,
-              expands: true,
-              textAlignVertical: TextAlignVertical.top,
-              decoration: InputDecoration(
-                hintText: st.isMyTurn
-                    ? (isRebuttal
-                          ? '상대방의 변론에 답해 보세요.'
-                          : '근거를 들어 입장을 주장해 보세요.')
-                    : '상대방의 차례입니다. 잠시 기다려 주세요.',
-                fillColor: st.canEdit ? Colors.white : tokens.ivoryDeep,
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppTokens.radiusChip),
-                  borderSide: BorderSide(color: color, width: 1.5),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppTokens.radiusChip),
-                  borderSide: BorderSide(color: color, width: 2.5),
-                ),
+            child: _TranscriptView(
+              entries: _transcript,
+              controller: _transcriptScroll,
+              nameOf: _nameOf,
+              mySide: s.mySide,
+            ),
+          ),
+          const SizedBox(height: AppTokens.sm),
+          // 주장 입력창 (3~4줄 고정)
+          TextField(
+            controller: _input,
+            readOnly: !st.canEdit,
+            onChanged: _court.updateDraft,
+            maxLength: Limits.argumentMax,
+            minLines: 3,
+            maxLines: 4,
+            textAlignVertical: TextAlignVertical.top,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: st.isMyTurn
+                  ? (isRebuttal
+                        ? '상대 변론에 답해 보세요.'
+                        : '근거를 들어 입장을 주장해 보세요.')
+                  : '상대방의 차례입니다. 잠시 기다려 주세요.',
+              fillColor: st.canEdit ? Colors.white : tokens.ivoryDeep,
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppTokens.radiusChip),
+                borderSide: BorderSide(color: color, width: 1.5),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppTokens.radiusChip),
+                borderSide: BorderSide(color: color, width: 2.5),
               ),
             ),
           ),
           if (st.error != null)
             Padding(
-              padding: const EdgeInsets.only(top: AppTokens.xs),
+              padding: const EdgeInsets.only(bottom: AppTokens.xs),
               child: Text(
                 st.error!,
                 style: text.bodySmall?.copyWith(color: tokens.danger),
                 textAlign: TextAlign.center,
               ),
             ),
-          const SizedBox(height: AppTokens.sm),
           FilledButton.icon(
             onPressed: st.canEdit ? _court.submit : null,
             style: FilledButton.styleFrom(backgroundColor: color),
@@ -509,28 +605,169 @@ class _SpeechBubble extends StatelessWidget {
   }
 }
 
+/// 이미 끝난 차례의 변론을 메신저처럼 보여준다. 원고는 왼쪽, 피고는 오른쪽.
+class _TranscriptView extends StatelessWidget {
+  const _TranscriptView({
+    required this.entries,
+    required this.controller,
+    required this.nameOf,
+    required this.mySide,
+  });
+
+  final List<TranscriptEntry> entries;
+  final ScrollController controller;
+  final String Function(Side) nameOf;
+  final Side mySide;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final tokens = context.tokens;
+    return Container(
+      decoration: BoxDecoration(
+        color: tokens.ivory,
+        borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+        border: Border.all(color: tokens.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppTokens.md,
+              AppTokens.sm,
+              AppTokens.md,
+              0,
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.history_edu_rounded, size: 18, color: tokens.gold),
+                const SizedBox(width: AppTokens.xs),
+                Text('변론 기록', style: text.titleMedium),
+              ],
+            ),
+          ),
+          Expanded(
+            child: entries.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(AppTokens.md),
+                      child: Text(
+                        '아직 끝난 차례가 없어요.\n차례가 끝나면 여기에서 상대 주장을 볼 수 있어요.',
+                        style: text.bodySmall,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    controller: controller,
+                    padding: const EdgeInsets.all(AppTokens.sm),
+                    itemCount: entries.length,
+                    itemBuilder: (context, i) => _TranscriptBubble(
+                      entry: entries[i],
+                      name: nameOf(entries[i].side),
+                      isMine: entries[i].side == mySide,
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TranscriptBubble extends StatelessWidget {
+  const _TranscriptBubble({
+    required this.entry,
+    required this.name,
+    required this.isMine,
+  });
+
+  final TranscriptEntry entry;
+  final String name;
+  final bool isMine;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final tokens = context.tokens;
+    final side = entry.side;
+    final color = side.color(context);
+    final left = side == Side.a;
+    final avatar = CourtAvatar.party(side, size: 36, borderColor: color);
+    final bubble = Flexible(
+      child: Column(
+        crossAxisAlignment: left
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.end,
+        children: [
+          Text(
+            '${side.label} $name${isMine ? ' (나)' : ''} · ${entry.stageLabel}',
+            style: text.bodySmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTokens.md,
+              vertical: AppTokens.sm,
+            ),
+            decoration: BoxDecoration(
+              color: entry.isEmpty ? tokens.ivoryDeep : Colors.white,
+              borderRadius: BorderRadius.circular(AppTokens.radiusChip),
+              border: Border.all(color: color.withValues(alpha: 0.45)),
+            ),
+            child: Text(
+              entry.isEmpty ? '(시간 안에 제출하지 않았어요)' : entry.text,
+              style: entry.isEmpty
+                  ? text.bodySmall
+                  : text.bodyMedium,
+            ),
+          ),
+        ],
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppTokens.sm),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: left
+            ? MainAxisAlignment.start
+            : MainAxisAlignment.end,
+        children: left
+            ? [avatar, const SizedBox(width: AppTokens.sm), bubble, const SizedBox(width: 40)]
+            : [const SizedBox(width: 40), bubble, const SizedBox(width: AppTokens.sm), avatar],
+      ),
+    );
+  }
+}
+
 class _TimerDial extends StatelessWidget {
   const _TimerDial({
     required this.seconds,
     required this.progress,
     required this.color,
+    this.size = 112,
   });
 
   final int seconds;
   final double progress;
   final Color color;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return SizedBox.square(
-      dimension: 112,
+      dimension: size,
       child: Stack(
         fit: StackFit.expand,
         children: [
           CircularProgressIndicator(
             value: progress,
-            strokeWidth: 9,
+            strokeWidth: size * 0.08,
             color: color,
             backgroundColor: tokens.line,
             strokeCap: StrokeCap.round,
@@ -541,8 +778,11 @@ class _TimerDial extends StatelessWidget {
               children: [
                 Text(
                   '$seconds',
-                  style: Theme.of(context).textTheme.displaySmall
-                      ?.copyWith(color: color, height: 1),
+                  style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                    color: color,
+                    height: 1,
+                    fontSize: size * 0.36,
+                  ),
                 ),
                 Text('초', style: Theme.of(context).textTheme.bodySmall),
               ],

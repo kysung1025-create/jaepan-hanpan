@@ -12,10 +12,18 @@ import 'code_entry_page.dart';
 
 /// 5. 결과: 마스코트가 망치를 치고, 금색 판결 카드에 결과와 이유를 보여준다.
 class VerdictPage extends StatefulWidget {
-  const VerdictPage({super.key, required this.session, required this.verdict});
+  const VerdictPage({
+    super.key,
+    required this.session,
+    required this.verdict,
+    this.names = const {},
+  });
 
   final RoomSession session;
   final Verdict verdict;
+
+  /// 원고·피고 닉네임. 없으면 '원고'/'피고'만 보여준다.
+  final Map<Side, String> names;
 
   @override
   State<VerdictPage> createState() => _VerdictPageState();
@@ -79,9 +87,27 @@ class _VerdictPageState extends State<VerdictPage>
                       animation: _strike,
                       builder: (context, _) => Transform.translate(
                         offset: Offset(0, _shake),
-                        child: Transform.scale(
-                          scale: 1.06,
-                          child: const CourtArt(region: CourtArt.bench),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            const CourtArt(region: Art.roomBench),
+                            // 법대 위의 판사가 망치를 내려친다.
+                            Align(
+                              alignment: const Alignment(0, 0.55),
+                              child: Transform.rotate(
+                                angle: _strike.value < 0.6
+                                    ? -0.08 * _strike.value / 0.6
+                                    : 0.06 * (1 - _strike.value),
+                                child: CharacterCard(
+                                  art: const CourtArt.judge(),
+                                  label: '판사',
+                                  color: tokens.gold,
+                                  width: 132,
+                                  height: 160,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -119,6 +145,7 @@ class _VerdictPageState extends State<VerdictPage>
                   _VerdictCard(
                     session: widget.session,
                     verdict: widget.verdict,
+                    names: widget.names,
                   ),
                   const SizedBox(height: AppTokens.md),
                   const Disclaimer(),
@@ -136,10 +163,15 @@ class _VerdictPageState extends State<VerdictPage>
 }
 
 class _VerdictCard extends StatelessWidget {
-  const _VerdictCard({required this.session, required this.verdict});
+  const _VerdictCard({
+    required this.session,
+    required this.verdict,
+    required this.names,
+  });
 
   final RoomSession session;
   final Verdict verdict;
+  final Map<Side, String> names;
 
   @override
   Widget build(BuildContext context) {
@@ -147,18 +179,22 @@ class _VerdictCard extends StatelessWidget {
     final tokens = context.tokens;
     final room = session.room;
     final winner = verdict.winner;
+    String who(Side side) {
+      final name = names[side];
+      return name == null || name.isEmpty ? side.label : '${side.label} $name';
+    }
 
     final String headline;
     final String sub;
     if (winner == null) {
       headline = '무승부';
-      sub = '두 분 모두 설득력 있었어요!';
+      sub = '${who(Side.a)}와(과) ${who(Side.b)}, 두 분 모두 설득력 있었어요!';
     } else {
       headline = '${winner.label} 승소';
-      final name = '"${room.stanceOf(winner)}"';
+      final stance = '"${room.stanceOf(winner)}"';
       sub = winner == session.mySide
-          ? '축하해요! $name 주장이 받아들여졌어요.'
-          : '$name 주장이 조금 더 설득력 있었어요. 멋진 변론이었어요!';
+          ? '축하해요! ${who(winner)}의 $stance 주장이 받아들여졌어요.'
+          : '${who(winner)}의 $stance 주장이 조금 더 설득력 있었어요. 멋진 변론이었어요!';
     }
     final headColor = winner?.color(context) ?? tokens.green;
 
@@ -196,7 +232,7 @@ class _VerdictCard extends StatelessWidget {
           ),
           Text(sub, style: text.bodyMedium, textAlign: TextAlign.center),
           const SizedBox(height: AppTokens.lg),
-          _TotalRow(verdict: verdict, room: session),
+          _TotalRow(verdict: verdict, room: session, names: names),
           const SizedBox(height: AppTokens.md),
           for (final c in Criterion.all) _CriterionRow(c: c, verdict: verdict),
           const SizedBox(height: AppTokens.md),
@@ -205,6 +241,10 @@ class _VerdictCard extends StatelessWidget {
             title: '판정 이유',
             body: verdict.reason,
           ),
+          if (verdict.sentence.isNotEmpty) ...[
+            const SizedBox(height: AppTokens.md),
+            _SentenceStamp(sentence: verdict.sentence),
+          ],
           const SizedBox(height: AppTokens.md),
           _Section(
             icon: Icons.handshake_outlined,
@@ -218,10 +258,15 @@ class _VerdictCard extends StatelessWidget {
 }
 
 class _TotalRow extends StatelessWidget {
-  const _TotalRow({required this.verdict, required this.room});
+  const _TotalRow({
+    required this.verdict,
+    required this.room,
+    required this.names,
+  });
 
   final Verdict verdict;
   final RoomSession room;
+  final Map<Side, String> names;
 
   @override
   Widget build(BuildContext context) {
@@ -229,8 +274,16 @@ class _TotalRow extends StatelessWidget {
     Widget cell(Side side) => Expanded(
       child: Column(
         children: [
+          CourtAvatar.party(side, size: 48, borderColor: side.color(context)),
+          const SizedBox(height: AppTokens.xs),
           Text(
-            '${side.label} · ${room.room.stanceOf(side)}',
+            names[side] == null ? side.label : '${side.label} ${names[side]}',
+            style: text.titleMedium?.copyWith(color: side.color(context)),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          Text(
+            '"${room.room.stanceOf(side)}"',
             style: text.bodySmall,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -304,6 +357,60 @@ class _CriterionRow extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 판결 주문: 패소측에게 내리는 가벼운 벌칙을 도장 찍힌 문서처럼 보여준다.
+class _SentenceStamp extends StatelessWidget {
+  const _SentenceStamp({required this.sentence});
+
+  final String sentence;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final tokens = context.tokens;
+    return Container(
+      padding: const EdgeInsets.all(AppTokens.md),
+      decoration: BoxDecoration(
+        color: tokens.plum,
+        borderRadius: BorderRadius.circular(AppTokens.radiusChip),
+        border: Border.all(color: tokens.gold, width: 2),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: tokens.gold,
+            ),
+            child: Icon(Icons.gavel_rounded, color: tokens.plumDeep),
+          ),
+          const SizedBox(width: AppTokens.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '판결 주문',
+                  style: text.titleLarge?.copyWith(color: tokens.goldLight),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  sentence,
+                  style: text.bodyLarge?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),

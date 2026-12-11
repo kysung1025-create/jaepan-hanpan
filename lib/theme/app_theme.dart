@@ -2,15 +2,18 @@ import 'package:flutter/material.dart';
 
 /// 재판한판 공통 색상. 화면에서는 직접 쓰지 말고 [AppTokens]를 통해 접근한다.
 ///
-/// 값은 법정 일러스트(`assets/images/courtroom.webp`)에서 뽑았다.
-/// 원목 법대 → wood, 아이보리 벽 → ivory/wall, 금색 저울 → gold,
-/// 토끼의 파란 넥타이 → sideA, 곰의 붉은 넥타이 → sideB.
+/// 값은 법정 배경(`assets/images/courtroom_bg.webp`)과
+/// 캐릭터 시트(`assets/images/characters.webp`)에서 뽑았다.
+/// 원목 법대 → wood, 보라 깃발 → plum, 금색 문장 → gold,
+/// 토끼(원고)의 붉은 넥타이 → sideA, 곰(피고)의 파란 넥타이 → sideB.
 abstract final class AppColors {
-  // 배경·분위기 (법정 원목)
+  // 배경·분위기 (법정 원목 + 보라 깃발)
   static const wood = Color(0xFF7A4E33);
   static const woodDark = Color(0xFF4A2E20);
   static const woodLight = Color(0xFFB08463);
-  static const wall = Color(0xFFF3E9DA);
+  static const wall = Color(0xFFF4ECE6);
+  static const plum = Color(0xFF3B2A4A);
+  static const plumDeep = Color(0xFF22172C);
 
   // UI 기본 (아이보리 + 짙은 원목 글자)
   static const ivory = Color(0xFFFBF6EE);
@@ -19,9 +22,9 @@ abstract final class AppColors {
   static const inkSoft = Color(0xFF6B4A38);
   static const line = Color(0xFFE2D2BA);
 
-  // 참가자 구분
-  static const sideA = Color(0xFF2F5BC4);
-  static const sideB = Color(0xFFB83D33);
+  // 참가자 구분 (원고 토끼 = 붉은 넥타이, 피고 곰 = 파란 넥타이)
+  static const sideA = Color(0xFFC0404F);
+  static const sideB = Color(0xFF3557A8);
 
   // 보조
   static const green = Color(0xFF4E7A2C);
@@ -43,6 +46,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
     this.woodDark = AppColors.woodDark,
     this.woodLight = AppColors.woodLight,
     this.wall = AppColors.wall,
+    this.plum = AppColors.plum,
+    this.plumDeep = AppColors.plumDeep,
     this.ivory = AppColors.ivory,
     this.ivoryDeep = AppColors.ivoryDeep,
     this.ink = AppColors.ink,
@@ -56,7 +61,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
     this.danger = AppColors.danger,
   });
 
-  final Color wood, woodDark, woodLight, wall;
+  final Color wood, woodDark, woodLight, wall, plum, plumDeep;
   final Color ivory, ivoryDeep, ink, inkSoft, line;
   final Color sideA, sideB, green, gold, goldLight, danger;
 
