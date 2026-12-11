@@ -20,6 +20,9 @@ typedef RequestAdvance = Future<void> Function();
 class CourtController extends ChangeNotifier {
   static const _inactiveAdvanceGrace = Duration(seconds: 5);
 
+  /// 서버는 마감 시각이 지난 제출을 거절하므로, 마감 조금 전에 자동 제출한다.
+  static const autoSubmitLead = Duration(milliseconds: 1500);
+
   CourtController({
     required this._submit,
     required this._requestAdvance,
@@ -50,6 +53,9 @@ class CourtController extends ChangeNotifier {
   DateTime? _nextAdvanceAttempt;
   bool _disposed = false;
 
+  /// 이번 차례에 자동 제출을 이미 시도했는지. 실패해도 다시 보내지 않고 단계 전환을 요청한다.
+  bool _autoSubmitTried = false;
+
   DateTime get _now => _clock().add(serverOffset);
 
   void _emit(CourtState next) {
@@ -75,7 +81,10 @@ class CourtController extends ChangeNotifier {
     final newTimedTurn =
         (phaseChanged || turnChanged) &&
         (phase == CourtPhase.writing || phase == CourtPhase.rebuttal);
-    if (phaseChanged || turnChanged) _nextAdvanceAttempt = null;
+    if (phaseChanged || turnChanged) {
+      _nextAdvanceAttempt = null;
+      _autoSubmitTried = false;
+    }
     _emit(
       _state.copyWith(
         phase: phase,
@@ -154,11 +163,13 @@ class CourtController extends ChangeNotifier {
       _emit(_state.copyWith(remaining: remaining));
     }
 
-    if (remaining == Duration.zero &&
+    if (remaining <= autoSubmitLead &&
         _state.isMyTurn &&
         !_state.submitted &&
-        !_state.submitting) {
-      // 시간 초과: 현재 차례의 작성 내용을 자동 제출한다.
+        !_state.submitting &&
+        !_autoSubmitTried) {
+      // 마감 직전: 현재 차례의 작성 내용을 자동 제출한다.
+      _autoSubmitTried = true;
       submit();
       return;
     }
@@ -177,7 +188,17 @@ class CourtController extends ChangeNotifier {
         _state.timeUp &&
         deadline != null &&
         !_now.isBefore(deadline.add(_inactiveAdvanceGrace));
-    if (!submittedByActivePlayer && !inactiveTimeoutFallback) return;
+    // 자동 제출이 실패했어도(마감 직후 도착 등) 시간이 끝났으면 내 기기가 직접 넘긴다.
+    final activeTimeoutFallback =
+        _state.isMyTurn &&
+        _state.timeUp &&
+        _autoSubmitTried &&
+        !_state.submitting;
+    if (!submittedByActivePlayer &&
+        !inactiveTimeoutFallback &&
+        !activeTimeoutFallback) {
+      return;
+    }
 
     final now = _clock();
     if (_nextAdvanceAttempt != null && now.isBefore(_nextAdvanceAttempt!)) {

@@ -186,6 +186,27 @@ void main() {
       expect(server.advanceCalls, 1);
     });
 
+    test('마감 1.5초 전에 미리 자동 제출한다 (서버가 마감 뒤 제출을 거절하므로)', () async {
+      startWriting();
+      c.updateDraft('막판 주장');
+      now = start.add(Limits.writingDuration - const Duration(seconds: 1));
+      c.tick();
+      await settle();
+      expect(server.submissions, ['막판 주장']);
+    });
+
+    test('자동 제출이 거절돼도 시간이 끝나면 단계 전환을 요청한다', () async {
+      startWriting();
+      server.failSubmit = true;
+      now = start.add(Limits.writingDuration);
+      c.tick();
+      await settle();
+      expect(c.state.submitted, isFalse);
+      c.tick();
+      await settle();
+      expect(server.advanceCalls, 1, reason: '멈추지 않고 다음 차례로 넘긴다');
+    });
+
     test('단계 전환 요청이 실패하면 잠시 뒤 다시 시도한다', () async {
       startWriting();
       server.failAdvance = true;
