@@ -40,6 +40,6 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     expect(find.byType(VerdictPage), findsOneWidget);
-    expect(find.text('B측 승소'), findsOneWidget);
+    expect(find.text('피고 승소'), findsOneWidget);
   });
 }

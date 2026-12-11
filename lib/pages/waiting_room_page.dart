@@ -172,8 +172,8 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(AppTokens.radiusCard),
                   child: const SizedBox(
-                    height: 110,
-                    child: CourtArt(region: CourtArt.full),
+                    height: 96,
+                    child: CourtArt(region: Art.roomBench),
                   ),
                 ),
                 const SizedBox(height: AppTokens.sm),
@@ -241,9 +241,13 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
         children: [
           Expanded(
             child: _messages.isEmpty
-                ? const EmptyView(
-                    message: '아직 대화가 없어요.\n재판 전에 가볍게 인사해 보세요!',
-                    icon: Icons.chat_bubble_outline_rounded,
+                // 채팅 칸이 낮아도 넘치지 않게 줄여서 보여준다.
+                ? const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: EmptyView(
+                      message: '아직 대화가 없어요.\n재판 전에 가볍게 인사해 보세요!',
+                      icon: Icons.chat_bubble_outline_rounded,
+                    ),
                   )
                 : ListView.builder(
                     controller: _chatScroll,
@@ -372,7 +376,7 @@ class _TopicBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(AppTokens.md),
       decoration: BoxDecoration(
-        color: tokens.woodDark,
+        color: tokens.plum,
         borderRadius: BorderRadius.circular(AppTokens.radiusCard),
         border: Border(top: BorderSide(color: tokens.gold, width: 4)),
       ),
@@ -436,7 +440,7 @@ class _SeatCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(999),
             ),
             child: Text(
-              side.label,
+              '${side.label}석',
               style: text.bodySmall?.copyWith(
                 color: Colors.white,
                 fontWeight: FontWeight.w800,
@@ -451,12 +455,7 @@ class _SeatCard extends StatelessWidget {
               child: Icon(Icons.hourglass_empty_rounded, color: tokens.inkSoft),
             )
           else
-            CourtAvatar(
-              region: side == Side.a ? CourtArt.rabbitFace : CourtArt.bearFace,
-              size: 56,
-              borderColor: color,
-              semanticLabel: side == Side.a ? 'A측 토끼' : 'B측 곰',
-            ),
+            CourtAvatar.party(side, size: 64, borderColor: color),
           const SizedBox(height: AppTokens.sm),
           Text(
             p == null ? '빈 자리' : (isMe ? '${p.nickname} (나)' : p.nickname),

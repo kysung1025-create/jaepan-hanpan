@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 
 import '../core/limits.dart';
 import '../models/room_session.dart';
+import '../models/side.dart';
 import '../services/firebase_room_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/court_art.dart';
@@ -116,20 +117,8 @@ class _CodeEntryPageState extends State<CodeEntryPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(AppTokens.radiusCard),
-                    child: Container(
-                      height: 180,
-                      decoration: BoxDecoration(
-                        border: Border(
-                          bottom: BorderSide(color: tokens.gold, width: 4),
-                        ),
-                      ),
-                      child: const CourtArt(region: CourtArt.bench),
-                    ),
-                  ),
-                  const SizedBox(height: AppTokens.sm),
-                  const SizedBox(height: AppTokens.sm),
+                  const _CourtBanner(),
+                  const SizedBox(height: AppTokens.md),
                   Text(
                     '법정에 입장하기',
                     style: text.headlineSmall,
@@ -241,6 +230,60 @@ class _CodeEntryPageState extends State<CodeEntryPage> {
   }
 }
 
+/// 법대 배경 위에 원고·판사·피고 얼굴이 나란히 있는 배너.
+class _CourtBanner extends StatelessWidget {
+  const _CourtBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+      child: Container(
+        height: 168,
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: tokens.gold, width: 4)),
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const CourtArt(region: Art.roomBench),
+            Align(
+              alignment: const Alignment(0, 0.75),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppTokens.sm),
+                // 좁은 화면에서는 얼굴 3개를 함께 줄인다.
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      CourtAvatar.party(
+                        Side.a,
+                        size: 62,
+                        borderColor: tokens.sideA,
+                      ),
+                      const SizedBox(width: AppTokens.md),
+                      const CourtAvatar.judge(size: 84),
+                      const SizedBox(width: AppTokens.md),
+                      CourtAvatar.party(
+                        Side.b,
+                        size: 62,
+                        borderColor: tokens.sideB,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _RoomCodeFormatter extends TextInputFormatter {
   static final _invalidCharacters = RegExp(r'[^a-zA-Z0-9]');
 
@@ -272,7 +315,7 @@ class _NewRoomForm {
   final String topic, stanceA, stanceB;
 }
 
-/// 방 만들기: 주제와 양측 입장. 호스트는 A측, 참여자는 자동으로 B측.
+/// 방 만들기: 주제와 양측 입장. 방을 만든 사람은 원고, 참여자는 자동으로 피고.
 class _CreateRoomSheet extends StatefulWidget {
   const _CreateRoomSheet();
 
@@ -326,7 +369,7 @@ class _CreateRoomSheetState extends State<_CreateRoomSheet> {
             controller: _mine,
             maxLength: Limits.stanceMax,
             decoration: InputDecoration(
-              labelText: '내 입장 (A측)',
+              labelText: '내 입장 (원고)',
               hintText: '예) 부먹',
               prefixIcon: Icon(Icons.circle, size: 14, color: tokens.sideA),
             ),
@@ -336,7 +379,7 @@ class _CreateRoomSheetState extends State<_CreateRoomSheet> {
             controller: _theirs,
             maxLength: Limits.stanceMax,
             decoration: InputDecoration(
-              labelText: '상대 입장 (B측)',
+              labelText: '상대 입장 (피고)',
               hintText: '예) 찍먹',
               prefixIcon: Icon(Icons.circle, size: 14, color: tokens.sideB),
             ),

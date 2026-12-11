@@ -136,9 +136,12 @@ Firebase AI Logic에서 구조화된 JSON을 반환받는다. Flutter가 점수 
 친근하지만 정돈된 법정 분위기. 너무 엄숙하지 않게, 마스코트와 둥근 카드로 부드럽게 표현한다.
 
 ### 레퍼런스
-- `assets/images/courtroom.webp`: **앱 테마의 기준 일러스트이자 실제 화면 이미지**. 고양이 재판장(가운데 법대), 토끼(A측, 왼쪽), 곰(B측, 오른쪽).
-  - 화면에서는 `lib/widgets/court_art.dart`의 `CourtArt`(영역 잘라 보여주기)와 `CourtAvatar`(얼굴 원형 아바타)로만 쓴다. 영역 상수: `full`, `portrait`, `bench`, `judgeFace`, `rabbitFace`, `bearFace`.
-  - 인트로: `portrait` 전체 화면 / 방 코드·결과: `bench` 배너 / 대기실: `full` 띠 + 토끼·곰 좌석 아바타 / 재판: `judgeFace` 아바타.
+- `assets/images/courtroom_bg.webp`: **사람 없는 법정 배경** (1672×941). 보라 깃발·금색 저울 문장·원목 법대.
+- `assets/images/characters.webp`: **캐릭터 시트** (1536×1024). 판사 고양이, 원고 토끼(A측), 피고 곰(B측)만 쓴다. **시트 맨 아래 'AI 재판장' 캐릭터는 사용 금지.**
+  - 화면에서는 `lib/widgets/court_art.dart`로만 쓴다: `CourtArt`(영역 잘라 보여주기, 배경은 cover·캐릭터는 contain), `CharacterCard`(전신 액자), `CourtAvatar`(얼굴 원형). 영역 상수는 `Art` 클래스: `roomFull`, `roomPortrait`, `roomBench`, `judgeBody`, `rabbitBody`, `bearBody`, `judgeFace`, `rabbitFace`, `bearFace`.
+  - 캐릭터 시트 배경이 흰색이라 법정 배경 위에는 액자(`CharacterCard`)나 원형 아바타로만 올린다.
+  - 인트로: `roomPortrait` 배경 + 판사·원고·피고 카드 / 방 코드: `roomBench` 배너 + 얼굴 3개 / 대기실: `roomBench` 띠 + 좌석 아바타 / 재판: 판사 아바타 + 변론 기록 말풍선 / 결과: `roomBench` + 판사 카드.
+- 화면 호칭: A측은 **원고**, B측은 **피고**(`Side.label`). Firestore 저장값(`A`/`B`)은 그대로 둔다.
 - `docs/ref/courtroom.png`: 실제 법정 사진. **분위기·구도 참고용이며 복제 금지**. (사진 속 실제 인물, 법원 문장, 국기 등은 따라 그리지 않는다.)
 
 ### 사진에서 가져올 요소
@@ -149,7 +152,8 @@ Firebase AI Logic에서 구조화된 JSON을 반환받는다. Flutter가 점수 
 ### 색상 규칙 (일러스트에서 추출, `AppColors`)
 - 배경·분위기: 원목 브라운 `wood #7A4E33` / `woodDark #4A2E20` / `woodLight #B08463`, 아이보리 벽 `wall #F3E9DA`
 - UI 기본: 아이보리 `ivory #FBF6EE` 바탕 + 짙은 원목 글자 `ink #2A1A12`·`inkSoft #6B4A38`. 기본 버튼은 `woodDark`.
-- 참가자 구분: A는 토끼 넥타이 블루 `sideA #2F5BC4`, B는 곰 넥타이 코랄 `sideB #B83D33`
+- 참가자 구분: 원고(A) 토끼의 붉은 넥타이 `sideA #C0404F`, 피고(B) 곰의 파란 넥타이 `sideB #3557A8`
+- 법정 배경 보라: `plum #3B2A4A` / `plumDeep #22172C` (인트로·안건 배너·판결 주문)
 - 보조: 그린 `#4E7A2C`(절충안), 골드 `gold #C99A4E`·`goldLight #E8C987`(판결·강조·재판 시작)
 - 색상값은 `ThemeData`(`lib/theme/app_theme.dart`)에 한 곳으로 모은다.
 

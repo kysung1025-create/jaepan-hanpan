@@ -58,6 +58,7 @@ class Verdict {
     required this.winner,
     required this.reason,
     required this.compromise,
+    this.sentence = '',
   });
 
   final Scores scoresA;
@@ -67,6 +68,10 @@ class Verdict {
   final Side? winner;
   final String reason;
   final String compromise;
+
+  /// 판결 주문: 패소측(무승부면 양측)에게 주는 가볍고 재미있는 벌칙 한 문장.
+  /// 예전 판결에는 없을 수 있어 빈 문자열을 허용한다.
+  final String sentence;
 
   bool get isDraw => winner == null;
 
@@ -81,6 +86,7 @@ class Verdict {
       winner: winner == 'draw' ? null : Side.fromCode(winner),
       reason: map['reason'] as String,
       compromise: map['compromise'] as String,
+      sentence: map['sentence'] as String? ?? '',
     );
   }
 }

@@ -63,7 +63,8 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/images/courtroom.webp
+    - assets/images/courtroom_bg.webp
+    - assets/images/characters.webp
 
   # Jua: SIL Open Font License 1.1 (assets/fonts/Jua-OFL.txt)
   fonts:
