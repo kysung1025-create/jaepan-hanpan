@@ -12,6 +12,7 @@ import '../models/side.dart';
 import '../services/firebase_room_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/court_art.dart';
+import '../widgets/sound_toggle.dart';
 import '../widgets/state_views.dart';
 import 'code_entry_page.dart';
 import 'court_session_page.dart';
@@ -161,7 +162,7 @@ class _WaitingRoomPageState extends State<WaitingRoomPage> {
           backgroundColor: tokens.wall,
           automaticallyImplyLeading: false,
           title: const Text('대기실'),
-          actions: [_RoomCodeChip(code: s.room.code)],
+          actions: [const SoundToggle(), _RoomCodeChip(code: s.room.code)],
         ),
         body: SafeArea(
           child: Padding(
