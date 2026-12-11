@@ -13,8 +13,10 @@ import '../models/room_session.dart';
 import '../models/side.dart';
 import '../models/transcript_entry.dart';
 import '../services/firebase_room_service.dart';
+import '../services/sound_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/court_art.dart';
+import '../widgets/sound_toggle.dart';
 import '../widgets/state_views.dart';
 import 'code_entry_page.dart';
 import 'verdict_page.dart';
@@ -102,6 +104,7 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
 
   @override
   void dispose() {
+    if (_suspensePlaying) SoundService.instance.stopSuspense();
     _court.removeListener(_onCourtChanged);
     _court.dispose();
     _roomSubscription?.cancel();
@@ -114,9 +117,48 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
   }
 
   void _onCourtChanged() {
+    _playCourtSounds(_court.state);
     if (_court.state.phase == CourtPhase.done && !_navigated) {
       _navigated = true;
       unawaited(_openVerdict());
+    }
+  }
+
+  // 소리 상태: 직전 값과 비교해 바뀐 순간에만 소리를 낸다.
+  int _lastTickSecond = -1;
+  bool _wasSubmitted = false;
+  int _submittedTurn = -1;
+  bool _suspensePlaying = false;
+
+  void _playCourtSounds(CourtState state) {
+    final sound = SoundService.instance;
+    // 남은 10초부터 1초마다 째깍
+    final seconds = state.remaining.inSeconds;
+    if (state.isTimedTurn &&
+        !state.turnSubmitted &&
+        seconds > 0 &&
+        seconds <= 10 &&
+        seconds != _lastTickSecond) {
+      sound.tick();
+    }
+    _lastTickSecond = seconds;
+
+    // 내 변론이 접수되면 옹알이 (같은 차례에 한 번만)
+    final mySubmitted = state.isMyTurn && state.submitted;
+    if (mySubmitted && !_wasSubmitted && _submittedTurn != state.turnIndex) {
+      _submittedTurn = state.turnIndex;
+      sound.babble();
+    }
+    _wasSubmitted = mySubmitted;
+
+    // 판결을 기다리는 동안 긴장감
+    final judging = state.phase == CourtPhase.judging;
+    if (judging && !_suspensePlaying) {
+      _suspensePlaying = true;
+      sound.startSuspense();
+    } else if (!judging && _suspensePlaying) {
+      _suspensePlaying = false;
+      sound.stopSuspense();
     }
   }
 
@@ -304,6 +346,7 @@ class _CourtSessionPageState extends State<CourtSessionPage> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
+          actions: const [SoundToggle()],
         ),
         body: SafeArea(
           child: ListenableBuilder(

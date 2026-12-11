@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../models/side.dart';
+import '../services/sound_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/court_art.dart';
 import 'code_entry_page.dart';
@@ -43,6 +44,8 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   void _next() {
     if (_leaving) return;
     _leaving = true;
+    // 브라우저는 사용자가 화면을 누른 뒤에만 소리를 허용하므로 여기서 BGM을 켠다.
+    SoundService.instance.startBgm();
     Navigator.of(
       context,
     ).pushReplacement(MaterialPageRoute(builder: (_) => const CodeEntryPage()));

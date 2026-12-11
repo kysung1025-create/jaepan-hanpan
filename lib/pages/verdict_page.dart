@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -5,9 +6,11 @@ import 'package:flutter/material.dart';
 import '../models/room_session.dart';
 import '../models/side.dart';
 import '../models/verdict.dart';
+import '../services/sound_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/court_art.dart';
 import '../widgets/disclaimer.dart';
+import '../widgets/sound_toggle.dart';
 import 'code_entry_page.dart';
 
 /// 5. 결과: 마스코트가 망치를 치고, 금색 판결 카드에 결과와 이유를 보여준다.
@@ -44,12 +47,28 @@ class _VerdictPageState extends State<VerdictPage>
     return math.sin(t * math.pi * 4) * 6 * (1 - t);
   }
 
+  bool _struck = false;
+
   @override
   void initState() {
     super.initState();
-    _strike.forward().then((_) {
-      if (mounted) _strike.forward(from: 0);
+    // 망치가 법대에 닿는 순간(0.6)마다 "탕" 소리.
+    _strike.addListener(() {
+      if (!_struck && _strike.value >= 0.6) {
+        _struck = true;
+        SoundService.instance.gavel();
+      }
     });
+    unawaited(_strikeThreeTimes());
+  }
+
+  /// 탕! 탕! 탕! 세 번 내려친다.
+  Future<void> _strikeThreeTimes() async {
+    for (var i = 0; i < 3; i++) {
+      if (!mounted) return;
+      _struck = false;
+      await _strike.forward(from: 0);
+    }
   }
 
   @override
@@ -133,6 +152,11 @@ class _VerdictPageState extends State<VerdictPage>
                           );
                         },
                       ),
+                    ),
+                    Positioned(
+                      left: AppTokens.sm,
+                      top: MediaQuery.paddingOf(context).top + AppTokens.sm,
+                      child: const SoundToggle(color: Colors.white),
                     ),
                   ],
                 ),
