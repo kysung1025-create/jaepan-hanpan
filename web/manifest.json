@@ -1,11 +1,12 @@
 {
-    "name": "jaepan_hanpan",
-    "short_name": "jaepan_hanpan",
+    "name": "재판한판",
+    "short_name": "재판한판",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#3B2A4A",
+    "theme_color": "#3B2A4A",
+    "description": "사소한 논쟁도, 이제는 재판으로! AI 모의재판",
+    "lang": "ko",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -1,1 +1,59 @@
-{"firestore":{"rules":"firestore.rules"},"flutter":{"platforms":{"android":{"default":{"projectId":"jaepan-hanpan-main","appId":"1:121289911581:android:eb72e768a9cc5e936d05f4","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"jaepan-hanpan-main","configurations":{"android":"1:121289911581:android:eb72e768a9cc5e936d05f4","web":"1:121289911581:web:1511f8fa5d7e6ed86d05f4"}}}}}}
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "jaepan-hanpan-main",
+          "appId": "1:121289911581:android:eb72e768a9cc5e936d05f4",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "jaepan-hanpan-main",
+          "configurations": {
+            "android": "1:121289911581:android:eb72e768a9cc5e936d05f4",
+            "web": "1:121289911581:web:1511f8fa5d7e6ed86d05f4"
+          }
+        }
+      }
+    }
+  },
+  "hosting": {
+    "public": "build/web",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ],
+    "headers": [
+      {
+        "source": "**/*.@(js|wasm|mjs|png|jpg|webp|ttf|otf|mp3|wav)",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=3600"
+          }
+        ]
+      },
+      {
+        "source": "/index.html",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      }
+    ]
+  }
+}
